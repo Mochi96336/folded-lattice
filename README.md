@@ -52,10 +52,10 @@ src/app/        瀏覽器啟動與 runtime lifecycle
 
 ## Presets
 
-- [Wandering Ink](https://a20030824.github.io/folded-lattice/?preset=ink)
-- [Breathing Membrane](https://a20030824.github.io/folded-lattice/?preset=membrane)
-- [Crumpled Paper](https://a20030824.github.io/folded-lattice/?preset=paper)
-- [Tide Archive](https://a20030824.github.io/folded-lattice/?preset=tide)
+- [Wandering Ink](https://mochi96336.github.io/folded-lattice/?preset=ink)
+- [Breathing Membrane](https://mochi96336.github.io/folded-lattice/?preset=membrane)
+- [Crumpled Paper](https://mochi96336.github.io/folded-lattice/?preset=paper)
+- [Tide Archive](https://mochi96336.github.io/folded-lattice/?preset=tide)
 
 ## License
 
