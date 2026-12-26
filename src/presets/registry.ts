@@ -1,6 +1,7 @@
 import type { PresetDefinition } from "../core/contracts";
 import { breathingMembranePreset } from "./breathingMembrane";
 import { crumpledPaperPreset } from "./crumpledPaper";
+import { foldingHabitPreset } from "./foldingHabit";
 import { tideArchivePreset } from "./tideArchive";
 import { wanderingInkPreset } from "./wanderingInk";
 
@@ -9,6 +10,7 @@ export const presetDefinitions: readonly PresetDefinition[] = [
   wanderingInkPreset,
   breathingMembranePreset,
   tideArchivePreset,
+  foldingHabitPreset,
 ];
 
 export const livelyPresetNames: readonly string[] = presetDefinitions.map(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEmptySimulationState } from "../src/core/state";
 import { getCreaseRuntime } from "../src/features/crease/state";
+import { getFoldingHabitRuntime } from "../src/features/foldingHabit/state";
 import { resolvePreset } from "../src/presets/registry";
 import type { TopologyState } from "../src/core/state";
 
@@ -81,6 +82,7 @@ describe("topology builders", () => {
     "wandering-ink",
     "breathing-membrane",
     "tide-archive",
+    "folding-habit",
   ])("is deterministic and valid for %s", (name) => {
     const preset = resolvePreset(name);
     const first = preset.topologyBuilder.build(viewport, preset.createConfig());
@@ -101,6 +103,13 @@ describe("topology builders", () => {
         expect(crease.triangleA).toBeLessThan(first.topology.triangles.length);
         expect(crease.triangleB).toBeLessThan(first.topology.triangles.length);
       }
+    }
+    if (name === "folding-habit") {
+      const runtime = getFoldingHabitRuntime(state);
+      expect(runtime).toBeDefined();
+      expect(runtime!.columns * runtime!.rows).toBe(first.topology.nodes.length);
+      expect(runtime!.fold).toHaveLength(first.topology.nodes.length);
+      expect(runtime!.memory).toHaveLength(first.topology.nodes.length);
     }
   });
 });

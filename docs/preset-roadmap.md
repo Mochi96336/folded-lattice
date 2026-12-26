@@ -8,6 +8,7 @@
 - **Crumpled Paper**：有 crease topology 與 crease life 的紙面，使用 WebGL paper 為主，Canvas 為 fallback。
 - **Wandering Ink**：一條會漫遊並刻入紙面的 ink creature，使用 Delaunay lattice 與 Canvas ink renderer。
 - **Tide Archive**：慢速潮汐穿過摺疊場，只顯示相交高度與歷史痕跡，使用 crease topology 與 Canvas contour renderer。
+- **Folding Habit**：三浦摺（Miura-ori）紙面被 sub-excitable medium 的摺疊波推動；每次摺動降低該處門檻，紙張因此養成摺疊習慣。使用專屬 Miura grid topology、WebGL facet renderer，Canvas 為 fallback。它把 Phase Fold 規劃中的「區域狀態跨過 fold threshold、fold front 通過表面」落實成一種具體材料。
 
 ## 規劃中：Stress Cartography
 

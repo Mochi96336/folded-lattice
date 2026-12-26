@@ -39,6 +39,7 @@ platform adapter → property bindings
 - `features/membrane/config.ts`：pulse、wave 與 legacy memory 設定
 - `features/crease/config.ts`：crease 與 crease life 設定
 - `features/tideArchive/config.ts`：contour 設定
+- `features/foldingHabit/config.ts`：Miura 幾何、fold medium 與 palette 設定
 - `features/wanderingInk/config.ts`：creature 設定
 
 ### State
@@ -146,6 +147,7 @@ Contour renderer 是 Tide Archive 專屬的 renderer，讀取 Tide Archive conto
 | Crumpled Paper | crease topology | WebGL paper，Canvas fallback | crease、crease life |
 | Wandering Ink | Delaunay | Canvas ink | creature、ink wick |
 | Tide Archive | crease topology | Canvas contours | crease、contour archive |
+| Folding Habit | Miura grid | WebGL facets，Canvas fallback | fold medium、crease memory |
 
 ### ResourceStore
 
@@ -170,6 +172,21 @@ renderer 由 preset 的 `createRenderer()` 建立，並實作共享的 `Renderer
 需要 WebGL fallback 的 preset 在自己的 renderer factory 內替換 canvas 並回傳新的 canvas 與 renderer。app runtime manager 只接收 `PresetRendererResult`，不保存任何作品專屬的渲染判斷。
 
 目前 `core/render` 不再讀取 Crease feature；Crumpled Paper 與 Tide Archive renderer 都位於各自的 feature 目錄。
+
+Folding Habit 全部位於 `src/features/foldingHabit/`，只依賴 core contract、math、state 與 types：
+
+```text
+src/features/foldingHabit/
+  config.ts              Miura、medium 與 palette 設定
+  state.ts               FoldingHabitRuntime（逐頂點陣列）與 resource key
+  miura.ts               剛性三浦摺運動學、facet normal、Miura grid topology builder
+  foldMedium.ts          Barkley fold medium、crease memory、pointer 與自發事件
+  habitShading.ts        Canvas 與 shader 共用的光影規則
+  webglHabitRenderer.ts  WebGL renderer
+  canvasHabitRenderer.ts Canvas fallback
+```
+
+它不使用 spring／integration systems：`foldMediumSystem` 以運動學方式直接決定每個頂點的摺角，並把摺後位置寫回共享 nodes，供除錯與 snapshot 讀取。`miuraTopologyBuilder` 仍回傳標準 `TopologyState`（每個平行四邊形分成兩個三角形），並以 `initializeResources` 建立與 grid 對齊的 runtime。WebGL renderer 每 frame 只上傳一張 columns × rows 的 RGBA 資料貼圖（摺角、記憶、激發），由 shader 重建摺後幾何與剛性 facet normal；量化後資料沒有變化時直接略過繪製。WebGL fallback policy 仍由 preset 的 `createRenderer()` 負責。
 
 ### Property bindings
 

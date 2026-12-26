@@ -84,6 +84,25 @@
         "quality",
         "targetFps"
       ]
+    },
+    {
+      "slug": "folding-habit",
+      "preset": "folding-habit",
+      "title": "Folded Lattice — Folding Habit",
+      "description": "A Miura-ori sheet of indigo paper folds in slow waves; each fold leaves a crease, and the paper learns to fold where it has folded before.",
+      "tags": ["generative", "origami", "paper", "interactive"],
+      "properties": [
+        "brightness",
+        "temperature",
+        "tint",
+        "nodeCount",
+        "memoryStrength",
+        "motionSpeed",
+        "mouseInteraction",
+        "mouseStrength",
+        "quality",
+        "targetFps"
+      ]
     }
   ]
 }

@@ -7,7 +7,8 @@
       "Crumpled Paper",
       "Wandering Ink",
       "Breathing Membrane",
-      "Tide Archive"
+      "Tide Archive",
+      "Folding Habit"
     ]
   },
   "brightness": {
@@ -88,7 +89,7 @@
     "step": 5,
     "text": "Memory strength",
     "type": "slider",
-    "help": "Structural memory for Wandering Ink, Breathing Membrane, and Tide Archive; remembered on Paper",
+    "help": "Structural memory for Wandering Ink, Breathing Membrane, and Tide Archive; how strongly Folding Habit keeps its creases; remembered on Paper",
     "value": 100
   },
   "motionSpeed": {
@@ -97,7 +98,7 @@
     "step": 5,
     "text": "Motion speed",
     "type": "slider",
-    "help": "Ambient pressure speed for Crumpled Paper, Breathing Membrane, and Tide Archive; remembered on Ink",
+    "help": "Ambient pressure speed for Crumpled Paper, Breathing Membrane, and Tide Archive; fold pace for Folding Habit; remembered on Ink",
     "value": 100
   },
   "mouseInteraction": {
@@ -111,7 +112,7 @@
     "step": 5,
     "text": "Mouse strength",
     "type": "slider",
-    "help": "Hover and drag deformation for Crumpled Paper and Tide Archive; remembered on other presets",
+    "help": "Hover and drag deformation for Crumpled Paper and Tide Archive; reach of a pressed or drawn fold in Folding Habit; remembered on other presets",
     "value": 100
   },
   "quality": {

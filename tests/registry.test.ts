@@ -8,6 +8,7 @@ import {
 } from "../src/features/membrane/config";
 import { contourConfigKey } from "../src/features/tideArchive/config";
 import { creaseConfigKey } from "../src/features/crease/config";
+import { foldingHabitConfigKey } from "../src/features/foldingHabit/config";
 
 describe("preset registry", () => {
   it.each([
@@ -20,6 +21,9 @@ describe("preset registry", () => {
     ["tide", "tide-archive"],
     ["archive", "tide-archive"],
     ["tide-archive", "tide-archive"],
+    ["habit", "folding-habit"],
+    ["folding-habit", "folding-habit"],
+    ["miura", "folding-habit"],
   ])("resolves %s to %s", (name, id) => {
     expect(resolvePreset(name).id).toBe(id);
   });
@@ -36,6 +40,7 @@ describe("preset config isolation", () => {
     "wandering-ink",
     "breathing-membrane",
     "tide-archive",
+    "folding-habit",
   ])("creates independent shared and module config for %s", (name) => {
     const preset = resolvePreset(name);
     const first = preset.createConfig();
@@ -66,5 +71,13 @@ describe("preset config isolation", () => {
     expect(tide.modules.get(creaseConfigKey)).toBeDefined();
     expect(resolvePreset("paper").createConfig().modules.get(contourConfigKey)).toBeUndefined();
     expect(resolvePreset("ink").createConfig().modules.get(creaseConfigKey)).toBeUndefined();
+
+    const habitA = resolvePreset("habit").createConfig();
+    const habitB = resolvePreset("habit").createConfig();
+    expect(habitA.modules.require(foldingHabitConfigKey)).not.toBe(
+      habitB.modules.require(foldingHabitConfigKey),
+    );
+    expect(habitA.modules.get(creaseConfigKey)).toBeUndefined();
+    expect(resolvePreset("tide").createConfig().modules.get(foldingHabitConfigKey)).toBeUndefined();
   });
 });
