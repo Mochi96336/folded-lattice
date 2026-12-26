@@ -8,6 +8,7 @@ import {
 } from "../src/features/membrane/config";
 import { contourConfigKey } from "../src/features/tideArchive/config";
 import { creaseConfigKey } from "../src/features/crease/config";
+import { stressCartographyConfigKey } from "../src/features/stressCartography/config";
 
 describe("preset registry", () => {
   it.each([
@@ -20,6 +21,9 @@ describe("preset registry", () => {
     ["tide", "tide-archive"],
     ["archive", "tide-archive"],
     ["tide-archive", "tide-archive"],
+    ["stress", "stress-cartography"],
+    ["stress-cartography", "stress-cartography"],
+    ["cartography", "stress-cartography"],
   ])("resolves %s to %s", (name, id) => {
     expect(resolvePreset(name).id).toBe(id);
   });
@@ -36,6 +40,7 @@ describe("preset config isolation", () => {
     "wandering-ink",
     "breathing-membrane",
     "tide-archive",
+    "stress-cartography",
   ])("creates independent shared and module config for %s", (name) => {
     const preset = resolvePreset(name);
     const first = preset.createConfig();
@@ -66,5 +71,13 @@ describe("preset config isolation", () => {
     expect(tide.modules.get(creaseConfigKey)).toBeDefined();
     expect(resolvePreset("paper").createConfig().modules.get(contourConfigKey)).toBeUndefined();
     expect(resolvePreset("ink").createConfig().modules.get(creaseConfigKey)).toBeUndefined();
+
+    const stressA = resolvePreset("stress").createConfig();
+    const stressB = resolvePreset("stress").createConfig();
+    expect(stressA.modules.require(stressCartographyConfigKey)).not.toBe(
+      stressB.modules.require(stressCartographyConfigKey),
+    );
+    expect(stressA.modules.get(creaseConfigKey)).toBeUndefined();
+    expect(resolvePreset("tide").createConfig().modules.get(stressCartographyConfigKey)).toBeUndefined();
   });
 });

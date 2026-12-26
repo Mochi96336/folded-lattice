@@ -1,13 +1,14 @@
 # Standalone Lively packages
 
-Folded Lattice keeps one shared application and publishes four independent Lively library items:
+Folded Lattice keeps one shared application and publishes five independent Lively library items:
 
 - Folded Lattice — Crumpled Paper
 - Folded Lattice — Wandering Ink
 - Folded Lattice — Breathing Membrane
 - Folded Lattice — Tide Archive
+- Folded Lattice — Stress Cartography
 
-The normal website remains a four-preset demo. Standalone packages are generated from the same `dist/` build and do not duplicate source code.
+The normal website remains a five-preset demo. Standalone packages are generated from the same `dist/` build and do not duplicate source code.
 
 ## Build
 
@@ -23,10 +24,12 @@ lively-dist/
   wandering-ink/
   breathing-membrane/
   tide-archive/
+  stress-cartography/
   crumpled-paper.zip
   wandering-ink.zip
   breathing-membrane.zip
   tide-archive.zip
+  stress-cartography.zip
 ```
 
 Each ZIP has the files Lively needs at its archive root, plus the project license required for redistribution:
@@ -60,7 +63,7 @@ The repository is released under the MIT License. `scripts/build-lively-packages
 
 ## CI artifacts
 
-CI runs `npm run build:lively`, validates every ZIP with `unzip`, confirms the required root files and MIT license contents, and uploads all four archives as the `lively-packages` workflow artifact. This provides installable test packages without committing generated output.
+CI runs `npm run build:lively`, validates every ZIP with `unzip`, confirms the required root files and MIT license contents, and uploads all five archives as the `lively-packages` workflow artifact. This provides installable test packages without committing generated output.
 
 ## Artwork
 

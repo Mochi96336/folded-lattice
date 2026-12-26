@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEmptySimulationState } from "../src/core/state";
 import { getCreaseRuntime } from "../src/features/crease/state";
+import { getStressCartographyRuntime } from "../src/features/stressCartography/state";
 import { resolvePreset } from "../src/presets/registry";
 import type { TopologyState } from "../src/core/state";
 
@@ -81,6 +82,7 @@ describe("topology builders", () => {
     "wandering-ink",
     "breathing-membrane",
     "tide-archive",
+    "stress-cartography",
   ])("is deterministic and valid for %s", (name) => {
     const preset = resolvePreset(name);
     const first = preset.topologyBuilder.build(viewport, preset.createConfig());
@@ -101,6 +103,15 @@ describe("topology builders", () => {
         expect(crease.triangleA).toBeLessThan(first.topology.triangles.length);
         expect(crease.triangleB).toBeLessThan(first.topology.triangles.length);
       }
+    }
+    if (name === "stress-cartography") {
+      const runtime = getStressCartographyRuntime(state);
+      expect(runtime).toBeDefined();
+      // One value per lattice edge; the map starts empty.
+      expect(runtime!.memory).toHaveLength(first.topology.edges.length);
+      expect(runtime!.live).toHaveLength(first.topology.edges.length);
+      expect(runtime!.anchors.length).toBeGreaterThan(0);
+      expect(Math.max(...runtime!.memory)).toBe(0);
     }
   });
 });

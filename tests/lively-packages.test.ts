@@ -32,8 +32,10 @@ const licenseText = readFileSync(join(process.cwd(), "LICENSE"), "utf8");
 
 describe("Lively package manifest", () => {
   it("defines exactly one standalone package for every preset", () => {
-    expect(manifest.packages).toHaveLength(4);
-    expect(new Set(manifest.packages.map((entry) => entry.slug)).size).toBe(4);
+    expect(manifest.packages).toHaveLength(presetDefinitions.length);
+    expect(new Set(manifest.packages.map((entry) => entry.slug)).size).toBe(
+      presetDefinitions.length,
+    );
     expect(new Set(manifest.packages.map((entry) => entry.preset))).toEqual(
       new Set(presetDefinitions.map((definition) => definition.id)),
     );

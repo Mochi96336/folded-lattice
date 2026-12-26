@@ -38,6 +38,7 @@ jobs:
             wandering-ink
             breathing-membrane
             tide-archive
+            stress-cartography
           )
           for package in "${expected[@]}"; do
             archive="lively-dist/${package}.zip"

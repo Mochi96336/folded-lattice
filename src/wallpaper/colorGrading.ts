@@ -6,6 +6,7 @@ import {
 } from "../core/propertyBindings";
 import { creaseConfigKey } from "../features/crease/config";
 import { pulseConfigKey } from "../features/membrane/config";
+import { stressCartographyConfigKey } from "../features/stressCartography/config";
 import { contourConfigKey } from "../features/tideArchive/config";
 import { creatureConfigKey } from "../features/wanderingInk/config";
 
@@ -84,6 +85,16 @@ function presetColorReferences(
       colorReference(contour, "lowFieldColor"),
       colorReference(contour, "highFieldColor"),
       colorReference(contour, "legacyColor"),
+    );
+  } else if (presetId === "stress-cartography") {
+    const palette = config.modules.require(stressCartographyConfigKey).palette;
+    references.push(
+      colorReference(palette, "background"),
+      colorReference(palette, "lattice"),
+      colorReference(palette, "memory"),
+      colorReference(palette, "live"),
+      colorReference(palette, "liveHot"),
+      colorReference(palette, "anchor"),
     );
   }
 
