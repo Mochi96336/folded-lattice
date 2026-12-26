@@ -186,7 +186,7 @@ src/features/foldingHabit/
   canvasHabitRenderer.ts Canvas fallback
 ```
 
-它不使用 spring／integration systems：`foldMediumSystem` 以運動學方式直接決定每個頂點的摺角，並把摺後位置寫回共享 nodes，供除錯與 snapshot 讀取。`miuraTopologyBuilder` 仍回傳標準 `TopologyState`（每個平行四邊形分成兩個三角形），並以 `initializeResources` 建立與 grid 對齊的 runtime。WebGL renderer 每 frame 只上傳一張 columns × rows 的 RGBA 資料貼圖（摺角、記憶、激發），由 shader 重建摺後幾何與剛性 facet normal；量化後資料沒有變化時直接略過繪製。WebGL fallback policy 仍由 preset 的 `createRenderer()` 負責。
+它不使用 spring／integration systems：`foldMediumSystem` 以運動學方式直接決定每個頂點的摺角，再從畫面中央向外累加每一格的剛性 Miura 步長（可用 `contraction` 調整比例），把摺後位置寫回共享 nodes；renderer 直接使用這些位置，所以摺起的區域會真的把周圍的紙拉近。`miuraTopologyBuilder` 仍回傳標準 `TopologyState`（每個平行四邊形分成兩個三角形），並以 `initializeResources` 建立與 grid 對齊的 runtime。WebGL renderer 每 frame 上傳摺後頂點位置與一張 columns × rows 的 RGBA 資料貼圖（摺角、記憶、激發），由 shader 依剛性 facet normal 打光；位置、資料與光線量化後都沒有變化時直接略過繪製。WebGL fallback policy 仍由 preset 的 `createRenderer()` 負責。
 
 ### Property bindings
 

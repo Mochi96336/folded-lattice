@@ -26,15 +26,28 @@ export function cellIndex(
   return j * runtime.columns + i;
 }
 
-/** Grid coordinates (fractional) of a point in CSS pixels. */
+/**
+ * Grid coordinates (fractional) of a point in CSS pixels. Starts from the
+ * flat pattern, then corrects once against the folded vertex positions,
+ * since contraction can pull the sheet several cells away from flat.
+ */
 export function pointToGrid(
   runtime: FoldingHabitRuntime,
   x: number,
   y: number,
+  nodes?: readonly { position: { x: number; y: number } }[],
 ): { i: number; j: number } {
-  const i = (x - runtime.originX) / runtime.columnWidth;
-  const j =
-    (y - runtime.originY - runtime.flatZigzag * 0.5) / runtime.rowHeight;
+  let i = (x - runtime.originX) / runtime.columnWidth;
+  let j = (y - runtime.originY - runtime.flatZigzag * 0.5) / runtime.rowHeight;
+  if (nodes && nodes.length === runtime.columns * runtime.rows) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      const ci = clamp(Math.round(i), 0, runtime.columns - 1);
+      const cj = clamp(Math.round(j), 0, runtime.rows - 1);
+      const node = nodes[cj * runtime.columns + ci]!;
+      i = ci + (x - node.position.x) / runtime.columnWidth;
+      j = cj + (y - node.position.y) / runtime.rowHeight;
+    }
+  }
   return { i, j };
 }
 
@@ -117,8 +130,10 @@ function spontaneousFold(
   let bestI = -1;
   let bestJ = -1;
   for (let attempt = 0; attempt < 9; attempt += 1) {
-    const i = 3 + Math.floor(runtime.random() * Math.max(1, columns - 6));
-    const j = 3 + Math.floor(runtime.random() * Math.max(1, rows - 6));
+    // The very first fold happens near the middle, where it will be seen.
+    const span = runtime.spontaneousEvents === 0 ? 0.4 : 1;
+    const i = Math.floor(columns * (0.5 + (runtime.random() - 0.5) * span * 0.9));
+    const j = Math.floor(rows * (0.5 + (runtime.random() - 0.5) * span * 0.8));
     const index = j * columns + i;
     if (recovery[index]! > 0.12 || excitation[index]! > 0.05) continue;
     const score =
@@ -220,7 +235,12 @@ function updatePointer(
     return;
   }
 
-  const { i, j } = pointToGrid(runtime, pointer.position.x, pointer.position.y);
+  const { i, j } = pointToGrid(
+    runtime,
+    pointer.position.x,
+    pointer.position.y,
+    state.topology.nodes,
+  );
   const radius = Math.max(
     1,
     medium.pointerRadiusCells * Math.sqrt(Math.max(0.05, strength)),
@@ -335,6 +355,7 @@ export const foldMediumSystem: SimulationSystem = {
     runtime.fatigue += (runtime.activeFraction - runtime.fatigue) * fatigueRate;
 
     // Memory and touch, then the displayed fold angle.
+    const motion = habit.motion;
     const { excitation, recovery, memory, touch, terrain, fold } = runtime;
     const memoryGain = medium.memoryGain * deltaSeconds;
     const memoryKeep = Math.exp(-medium.memoryDecay * deltaSeconds);
@@ -345,6 +366,8 @@ export const foldMediumSystem: SimulationSystem = {
       1 - Math.exp(-4.5 * deltaSeconds * Math.max(0.3, timeScale));
     const foldFall =
       1 - Math.exp(-0.9 * deltaSeconds * Math.max(0.3, timeScale));
+
+    const { rows } = runtime;
 
     for (let index = 0; index < fold.length; index += 1) {
       const u = excitation[index]!;
@@ -360,40 +383,94 @@ export const foldMediumSystem: SimulationSystem = {
       // The front folds the paper; the slow recovery lets it open again.
       // Stiffer paper folds less deeply, so no two folds look alike.
       const depth = maximumFold * (1.08 - 0.5 * terrain[index]!);
+      const event =
+        depth * Math.max(smoothstep(0.04, 0.8, u), 0.42 * smoothstep(0.05, 0.75, v));
       const target =
-        depth *
-          Math.max(smoothstep(0.04, 0.8, u), 0.42 * smoothstep(0.05, 0.75, v)) +
+        event +
         restingFold * smoothstep(0.08, 0.9, memory[index]!);
       const current = fold[index]!;
       fold[index] =
         current + (target - current) * (target > current ? foldRise : foldFall);
     }
 
-    // Folded geometry back into the shared mesh (for debugging, snapshots
-    // and anything that reads node positions).
-    const { columns, rows, columnWidth, rowHeight, flatZigzag } = runtime;
-    const sectorAngle = (miura.sectorAngleDegrees * Math.PI) / 180;
-    const zigzagSide = columnWidth / Math.sin(sectorAngle);
-    const nodes = state.topology.nodes;
-    if (nodes.length !== columns * rows) return;
-    for (let j = 0; j < rows; j += 1) {
-      for (let i = 0; i < columns; i += 1) {
-        const index = j * columns + i;
-        const node = nodes[index]!;
-        const step = miuraStep(
-          rowHeight,
-          zigzagSide,
-          sectorAngle,
-          fold[index]!,
-          stepScratch,
-        );
-        const zigzagGrowth = step.v - flatZigzag;
-        node.position.x = node.restPosition.x;
-        node.position.y =
-          node.restPosition.y +
-          (i % 2 === 1 ? zigzagGrowth * 0.5 : -zigzagGrowth * 0.5);
-        node.position.z = (j % 2 === 1 ? 0.5 : -0.5) * step.h;
-      }
-    }
+    // The light: low moonlight that swings slowly across its arc.
+    const elevation = (motion.lightElevationDegrees * Math.PI) / 180;
+    const swing =
+      motion.lightSweepSeconds > 0
+        ? Math.sin((runtime.elapsed / motion.lightSweepSeconds) * Math.PI * 2) *
+          motion.lightSwingDegrees
+        : 0;
+    const azimuth = ((motion.lightAzimuthDegrees + swing) * Math.PI) / 180;
+    runtime.light.x = Math.cos(elevation) * Math.cos(azimuth);
+    runtime.light.y = Math.cos(elevation) * Math.sin(azimuth);
+    runtime.light.z = Math.sin(elevation);
+
+    layoutFoldedSheet(state, runtime, miura.sectorAngleDegrees, motion.contraction, rows);
   },
 };
+
+/**
+ * Folded geometry back into the shared mesh. With contraction, every pleat
+ * takes its rigid Miura step, accumulated outward from the middle of the
+ * screen, so a folding region really pulls the paper around it inward.
+ */
+function layoutFoldedSheet(
+  state: SimulationState,
+  runtime: FoldingHabitRuntime,
+  sectorAngleDegrees: number,
+  contraction: number,
+  rows: number,
+): void {
+  const { columns, columnWidth, rowHeight, flatZigzag, fold, stepS, stepL, stepV } = runtime;
+  const nodes = state.topology.nodes;
+  if (nodes.length !== columns * rows) return;
+  const sectorAngle = (sectorAngleDegrees * Math.PI) / 180;
+  const zigzagSide = columnWidth / Math.sin(sectorAngle);
+  const pull = clamp(contraction, 0, 1);
+
+  for (let index = 0; index < fold.length; index += 1) {
+    const step = miuraStep(rowHeight, zigzagSide, sectorAngle, fold[index]!, stepScratch);
+    stepS[index] = columnWidth + (step.s - columnWidth) * pull;
+    stepL[index] = rowHeight + (step.l - rowHeight) * pull;
+    stepV[index] = step.v;
+    nodes[index]!.position.z = (Math.floor(index / columns) % 2 === 1 ? 0.5 : -0.5) * step.h;
+  }
+
+  const centerColumn = Math.floor(columns / 2);
+  const centerRow = Math.floor(rows / 2);
+  // x: along each row, outward from the centre column.
+  for (let j = 0; j < rows; j += 1) {
+    const row = j * columns;
+    let x = runtime.originX + centerColumn * columnWidth;
+    nodes[row + centerColumn]!.position.x = x;
+    for (let i = centerColumn + 1; i < columns; i += 1) {
+      x += (stepS[row + i - 1]! + stepS[row + i]!) * 0.5;
+      nodes[row + i]!.position.x = x;
+    }
+    x = runtime.originX + centerColumn * columnWidth;
+    for (let i = centerColumn - 1; i >= 0; i -= 1) {
+      x -= (stepS[row + i + 1]! + stepS[row + i]!) * 0.5;
+      nodes[row + i]!.position.x = x;
+    }
+  }
+  // y: down each column, outward from the centre row, plus the zigzag.
+  for (let i = 0; i < columns; i += 1) {
+    const zigzagSign = i % 2 === 1 ? 0.5 : -0.5;
+    const flatOffset = (i % 2) * flatZigzag;
+    let y = runtime.originY + centerRow * rowHeight;
+    const place = (j: number, base: number): void => {
+      const index = j * columns + i;
+      nodes[index]!.position.y = base + flatOffset + zigzagSign * (stepV[index]! - flatZigzag);
+    };
+    place(centerRow, y);
+    for (let j = centerRow + 1; j < rows; j += 1) {
+      y += (stepL[(j - 1) * columns + i]! + stepL[j * columns + i]!) * 0.5;
+      place(j, y);
+    }
+    y = runtime.originY + centerRow * rowHeight;
+    for (let j = centerRow - 1; j >= 0; j -= 1) {
+      y -= (stepL[(j + 1) * columns + i]! + stepL[j * columns + i]!) * 0.5;
+      place(j, y);
+    }
+  }
+}

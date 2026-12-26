@@ -53,6 +53,26 @@ export interface FoldMediumConfig {
   pointerStimulus: number;
 }
 
+/**
+ * How the sheet moves around a fold, and how it is lit. These make the
+ * piece readable within seconds: real Miura contraction pulls the paper in
+ * where it folds, a low moving light turns each fold into changing silver
+ * and shadow, and a few creases are already there when it starts.
+ */
+export interface SheetMotionConfig {
+  /** 0 keeps the crease pattern in place; 1 lets folds pull the sheet in as rigid Miura-ori does. */
+  contraction: number;
+  /** Seconds for one swing of the light across its arc (0 = still light). */
+  lightSweepSeconds: number;
+  lightElevationDegrees: number;
+  /** Direction the light comes from, in screen degrees (0 = from the right, -90 = from above). */
+  lightAzimuthDegrees: number;
+  lightSwingDegrees: number;
+  /** Habit paths already creased into the sheet when it starts, and how deeply. */
+  seededPaths: number;
+  seededMemory: number;
+}
+
 export interface HabitPaletteConfig {
   paper: string;
   paperLit: string;
@@ -65,6 +85,8 @@ export interface HabitPaletteConfig {
   reliefGain: number;
   grainOpacity: number;
   creaseOpacity: number;
+  /** Darkening in the valley of a fold, scaled by how folded it is. */
+  valleyShade: number;
   frontWarmth: number;
   vignette: number;
 }
@@ -72,6 +94,7 @@ export interface HabitPaletteConfig {
 export interface FoldingHabitConfig {
   miura: MiuraConfig;
   medium: FoldMediumConfig;
+  motion: SheetMotionConfig;
   palette: HabitPaletteConfig;
 }
 

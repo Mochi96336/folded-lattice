@@ -38,6 +38,12 @@ export interface FoldingHabitRuntime {
   /** Slow average of the folding fraction; a tired sheet resists folding. */
   fatigue: number;
   activeFraction: number;
+  /** Current light direction (towards the light), unit length. */
+  light: { x: number; y: number; z: number };
+  /** Per-vertex scratch for the contraction layout. */
+  stepS: Float32Array;
+  stepL: Float32Array;
+  stepV: Float32Array;
   /** Deterministic random stream for event placement. */
   random: () => number;
 

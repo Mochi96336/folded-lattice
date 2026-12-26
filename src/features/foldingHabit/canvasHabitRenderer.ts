@@ -8,6 +8,7 @@ import {
   creaseVisibility,
   isMountainRow,
   paletteKey,
+  relight,
   sampleFacet,
   shadeFacet,
   type FacetSample,
@@ -78,6 +79,7 @@ export function createCanvasHabitRenderer(canvas: HTMLCanvasElement): Renderer {
         vignetteKey = "";
       }
 
+      const lit = relight(palette, runtime.light);
       context.fillStyle = habit.palette.paper;
       context.fillRect(0, 0, viewport.width, viewport.height);
 
@@ -94,13 +96,13 @@ export function createCanvasHabitRenderer(canvas: HTMLCanvasElement): Renderer {
           const c = nodes[(j + 1) * columns + i + 1]!.position;
           const d = nodes[(j + 1) * columns + i]!.position;
           const falloff = lightFalloff(
-            palette,
+            lit,
             (a.x + c.x) * 0.5,
             (a.y + c.y) * 0.5,
             viewport.width,
             viewport.height,
           );
-          shadeFacet(palette, sample.normal, sample.excitation, color, falloff);
+          shadeFacet(lit, sample.normal, sample.excitation, color, falloff);
           context.fillStyle = rgb(color);
           context.beginPath();
           context.moveTo(a.x, a.y);

@@ -64,6 +64,22 @@ export function createHabitPalette(
   };
 }
 
+/** The same palette under another light (the light moves; colours do not). */
+export function relight(
+  palette: Readonly<HabitPalette>,
+  light: { x: number; y: number; z: number },
+): HabitPalette {
+  const unit = normalize(light);
+  const halfVector = normalize({ x: unit.x, y: unit.y, z: unit.z + 1 });
+  return {
+    ...palette,
+    light: unit,
+    halfVector,
+    flatLambert: unit.z,
+    flatSheen: Math.pow(Math.max(0, halfVector.z), SHEEN_POWER),
+  };
+}
+
 export function paletteKey(palette: Readonly<HabitPaletteConfig>): string {
   const light = palette.light;
   return [

@@ -128,6 +128,40 @@ function zero(): { x: number; y: number; z: number } {
   return { x: 0, y: 0, z: 0 };
 }
 
+/**
+ * Creases a few meandering paths into a fresh sheet, so it starts with a
+ * history: they run along the pleats, like folds someone made before.
+ */
+export function seedHabitPaths(
+  runtime: FoldingHabitRuntime,
+  paths: number,
+  depth: number,
+  seed: number,
+): void {
+  if (paths <= 0 || depth <= 0) return;
+  const random = createRandom(seed ^ 0x2545f491);
+  const { columns, rows, memory } = runtime;
+  for (let path = 0; path < paths; path += 1) {
+    const baseRow = rows * (0.2 + 0.6 * ((path + 0.5 + (random() - 0.5) * 0.6) / paths));
+    const amplitude = rows * (0.06 + random() * 0.1);
+    const frequency = (Math.PI * 2 * (0.6 + random() * 0.9)) / columns;
+    const phase = random() * Math.PI * 2;
+    const start = Math.floor(random() * columns * 0.35);
+    const end = Math.ceil(columns * (0.65 + random() * 0.35));
+    for (let i = start; i < end; i += 1) {
+      const center = baseRow + Math.sin(i * frequency + phase) * amplitude;
+      // Paths taper at their ends, as a habit fades out at its edges.
+      const along = Math.min(1, (i - start) / 6, (end - 1 - i) / 6);
+      for (let j = Math.max(0, Math.floor(center - 3)); j <= Math.min(rows - 1, Math.ceil(center + 3)); j += 1) {
+        const distance = (j - center) / 1.4;
+        const value = depth * Math.max(0, along) * Math.exp(-distance * distance);
+        const index = j * columns + i;
+        if (value > memory[index]!) memory[index] = value;
+      }
+    }
+  }
+}
+
 export function createFoldingHabitRuntime(
   layout: MiuraLayout,
   seed: number,
@@ -143,10 +177,15 @@ export function createFoldingHabitRuntime(
     terrain: new Float32Array(count).fill(0.5),
     fold: new Float32Array(count),
     scratch: new Float32Array(count),
+    light: { x: -0.3, y: -0.64, z: 0.71 },
+    stepS: new Float32Array(count),
+    stepL: new Float32Array(count),
+    stepV: new Float32Array(count),
     mediumTime: 0,
     elapsed: 0,
-    // The first fold arrives soon, so the piece introduces itself.
-    nextEventAt: 2.5 + random() * 2.5,
+    // The first fold arrives within a couple of seconds, near the middle,
+    // so the piece introduces itself.
+    nextEventAt: 0.8 + random() * 1.2,
     fatigue: 0,
     activeFraction: 0,
     random,
@@ -303,10 +342,14 @@ export const miuraTopologyBuilder: TopologyBuilder = {
     return {
       topology,
       initializeResources(resources) {
-        resources.set(
-          foldingHabitRuntimeKey,
-          createFoldingHabitRuntime(layout, config.topology.randomSeed),
+        const runtime = createFoldingHabitRuntime(layout, config.topology.randomSeed);
+        seedHabitPaths(
+          runtime,
+          habit.motion.seededPaths,
+          habit.motion.seededMemory,
+          config.topology.randomSeed,
         );
+        resources.set(foldingHabitRuntimeKey, runtime);
       },
     };
   },

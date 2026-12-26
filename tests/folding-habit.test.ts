@@ -126,12 +126,56 @@ describe("folding habit shading", () => {
 });
 
 describe("folding habit medium", () => {
-  it("stays perfectly still before its first fold", () => {
+  it("stays still before its first fold, apart from its old creases settling", () => {
     const sheet = createSheet();
     sheet.runtime.nextEventAt = 1e9;
+    const habit = sheet.config.modules.require(foldingHabitConfigKey);
     advance(sheet, 5);
-    expect(maximum(sheet.runtime.fold)).toBe(0);
     expect(maximum(sheet.runtime.excitation)).toBe(0);
+    expect(maximum(sheet.runtime.fold)).toBeLessThanOrEqual(
+      (habit.miura.restingFoldDegrees * Math.PI) / 180 + 1e-6,
+    );
+  });
+
+  it("starts with a few creases already made", () => {
+    const { runtime } = createSheet();
+    expect(maximum(runtime.memory)).toBeGreaterThan(0.4);
+    let creased = 0;
+    for (const value of runtime.memory) if (value > 0.2) creased += 1;
+    // Paths, not a wash: a small part of the sheet.
+    expect(creased / runtime.memory.length).toBeGreaterThan(0.02);
+    expect(creased / runtime.memory.length).toBeLessThan(0.3);
+  });
+
+  it("pulls the paper inward where it folds, as rigid Miura-ori does", () => {
+    const sheet = createSheet();
+    const { runtime, state } = sheet;
+    runtime.nextEventAt = 1e9;
+    advance(sheet, 1 / 60);
+    const row = Math.floor(runtime.rows / 2);
+    const width = () =>
+      state.topology.nodes[row * runtime.columns + runtime.columns - 1]!.position.x -
+      state.topology.nodes[row * runtime.columns]!.position.x;
+    const flat = width();
+    stimulate(runtime, Math.floor(runtime.columns / 2), row, 4, 2, 1);
+    advance(sheet, 3);
+    expect(width()).toBeLessThan(flat - runtime.columnWidth * 0.3);
+    for (const node of state.topology.nodes) {
+      expect(Number.isFinite(node.position.x)).toBe(true);
+      expect(Number.isFinite(node.position.y)).toBe(true);
+    }
+  });
+
+  it("moves its light slowly across a low arc", () => {
+    const sheet = createSheet();
+    sheet.runtime.nextEventAt = 1e9;
+    advance(sheet, 1 / 60);
+    const before = { ...sheet.runtime.light };
+    advance(sheet, 10);
+    const after = sheet.runtime.light;
+    expect(Math.hypot(after.x, after.y, after.z)).toBeCloseTo(1, 6);
+    expect(after.z).toBeLessThan(0.7);
+    expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(0.05);
   });
 
   it("carries a pinched fold across the sheet, then lets it die out", () => {
@@ -167,13 +211,20 @@ describe("folding habit medium", () => {
     const sheet = createSheet();
     const { runtime } = sheet;
     runtime.nextEventAt = 1e9;
+    // On fresh paper: an old crease keeps a fold going longer.
+    runtime.memory.fill(0);
     const i = Math.floor(runtime.columns / 2);
     const j = Math.floor(runtime.rows / 2);
     stimulate(runtime, i, j, 3, 2, 1);
     // The fold holds for several seconds, then the paper opens again; while
     // it recovers, pressing the same spot does nothing.
-    advance(sheet, 18);
-    expect(runtime.excitation[j * runtime.columns + i]!).toBeLessThan(0.1);
+    const center = j * runtime.columns + i;
+    let waited = 0;
+    while (runtime.excitation[center]! > 0.05 && waited < 60) {
+      advance(sheet, 0.5);
+      waited += 0.5;
+    }
+    expect(runtime.excitation[center]!).toBeLessThan(0.05);
     expect(stimulate(runtime, i, j, 1.5, 1, 1)).toBe(false);
     advance(sheet, 40);
     expect(stimulate(runtime, i, j, 1.5, 1, 1)).toBe(true);

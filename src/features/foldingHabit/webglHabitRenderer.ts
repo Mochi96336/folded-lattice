@@ -21,15 +21,10 @@ import { foldingHabitRuntimeKey, type FoldingHabitRuntime } from "./state";
  */
 
 const VERTEX_SHADER = `
+attribute vec2 aPosition;
 attribute vec2 aGrid;
 attribute vec2 aFace;
 
-uniform sampler2D uData;
-uniform vec2 uDataSize;
-uniform vec2 uOrigin;
-uniform vec2 uCell;
-uniform float uFlatZigzag;
-uniform vec3 uMiura;
 uniform vec2 uResolution;
 
 varying vec2 vGrid;
@@ -37,22 +32,11 @@ varying vec2 vFace;
 varying vec2 vUv;
 
 void main() {
-  float fold = texture2D(uData, (aGrid + 0.5) / uDataSize).r * 1.5707963;
-  float tanAlpha = tan(uMiura.z);
-  float cosTheta = cos(fold);
-  float zigzag = uMiura.y / sqrt(1.0 + cosTheta * cosTheta * tanAlpha * tanAlpha);
-  float growth = zigzag - uFlatZigzag;
-  float odd = mod(aGrid.x, 2.0) > 0.5 ? 1.0 : 0.0;
-
-  vec2 position = vec2(
-    uOrigin.x + aGrid.x * uCell.x,
-    uOrigin.y + aGrid.y * uCell.y + odd * uFlatZigzag + (odd - 0.5) * growth
-  );
-  vec2 clip = (position / uResolution) * 2.0 - 1.0;
+  vec2 clip = (aPosition / uResolution) * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   vGrid = aGrid;
   vFace = aFace;
-  vUv = position / uResolution;
+  vUv = aPosition / uResolution;
 }
 `;
 
@@ -83,6 +67,7 @@ uniform float uReliefGain;
 uniform float uFrontWarmth;
 uniform float uCreaseOpacity;
 uniform float uCreaseWidth;
+uniform float uValleyShade;
 uniform float uGrain;
 uniform float uVignette;
 
@@ -102,8 +87,11 @@ float noise(vec2 p) {
 }
 
 void main() {
+  // A constant varying can arrive a hair off its integer value; round it
+  // before taking parity, or stray triangles flip to the wrong facet.
+  vec2 face = floor(vFace + 0.5);
   // One bilinear fetch at the facet centre averages its four corners.
-  vec4 facet = texture2D(uData, (vFace + 1.0) / uDataSize);
+  vec4 facet = texture2D(uData, (face + 1.0) / uDataSize);
   float fold = facet.r * 1.5707963;
   float excitation = facet.b;
 
@@ -117,8 +105,8 @@ void main() {
   float stepV = uMiura.y / root;
   float stepL = uMiura.x * sqrt(max(0.0, 1.0 - sinTheta * sinTheta * sinAlpha * sinAlpha));
   float stepH = uMiura.x * sinTheta * sinAlpha;
-  float zigzagSign = mod(vFace.x, 2.0) > 0.5 ? -1.0 : 1.0;
-  float heightSign = mod(vFace.y, 2.0) > 0.5 ? -1.0 : 1.0;
+  float zigzagSign = mod(face.x, 2.0) > 0.5 ? -1.0 : 1.0;
+  float heightSign = mod(face.y, 2.0) > 0.5 ? -1.0 : 1.0;
   vec3 normal = normalize(vec3(
     zigzagSign * heightSign * stepV * stepH,
     -heightSign * stepS * stepH,
@@ -127,8 +115,8 @@ void main() {
   // Each facet leans a little its own way, more the harder it is folded.
   float lean = sin(fold) * ${FACET_JITTER.toFixed(3)};
   normal = normalize(normal + vec3(
-    (hash(vFace + 0.37) - 0.5) * lean,
-    (hash(vFace + 17.91) - 0.5) * lean,
+    (hash(face + 0.37) - 0.5) * lean,
+    (hash(face + 17.91) - 0.5) * lean,
     0.0
   ));
 
@@ -153,9 +141,13 @@ void main() {
 
   // Remembered creases: dyed paper whitens on the outside of a fold, so
   // only the mountain zigzags (odd rows) show it, and only habitual ones.
-  float localY = vGrid.y - vFace.y;
-  float rowIsMountain = mod(vFace.y, 2.0) > 0.5 ? 1.0 : 0.0;
+  float localY = vGrid.y - face.y;
+  float rowIsMountain = mod(face.y, 2.0) > 0.5 ? 1.0 : 0.0;
   float lineDistance = mix(1.0 - localY, localY, rowIsMountain) / max(fwidth(localY), 1e-4);
+
+  // Valleys hold a little shadow, deeper the harder the paper is folded.
+  float valleyDistance = mix(localY, 1.0 - localY, rowIsMountain);
+  color *= 1.0 - uValleyShade * sin(fold) * exp(-valleyDistance * 5.0);
   float onCrease = 1.0 - smoothstep(0.0, uCreaseWidth * uPixelRatio, lineDistance);
   float memory = texture2D(uData, (vGrid + 0.5) / uDataSize).g;
   color = mix(
@@ -212,6 +204,8 @@ interface GridBinding {
   columns: number;
   rows: number;
   indexCount: number;
+  corners: Int32Array;
+  positions: Float32Array;
   data: Uint8Array;
   previous: Uint8Array;
 }
@@ -246,10 +240,11 @@ export function createWebglHabitRenderer(canvas: HTMLCanvasElement): Renderer {
   }
 
   const program = linkProgram(gl);
+  const positionBuffer = gl.createBuffer();
   const gridBuffer = gl.createBuffer();
   const faceBuffer = gl.createBuffer();
   const indexBuffer = gl.createBuffer();
-  if (!gridBuffer || !faceBuffer || !indexBuffer) {
+  if (!positionBuffer || !gridBuffer || !faceBuffer || !indexBuffer) {
     throw new Error("Failed to allocate WebGL buffers.");
   }
   // Textures are not covered by the shared WebGL cleanup tracker, so this
@@ -261,6 +256,7 @@ export function createWebglHabitRenderer(canvas: HTMLCanvasElement): Renderer {
       canvas,
       gl,
       program,
+      positionBuffer,
       gridBuffer,
       faceBuffer,
       indexBuffer,
@@ -276,6 +272,7 @@ function createRendererWithResources(
   canvas: HTMLCanvasElement,
   gl: WebGLRenderingContext,
   program: WebGLProgram,
+  positionBuffer: WebGLBuffer,
   gridBuffer: WebGLBuffer,
   faceBuffer: WebGLBuffer,
   indexBuffer: WebGLBuffer,
@@ -286,14 +283,12 @@ function createRendererWithResources(
     if (location < 0) throw new Error(`Missing attribute ${name}.`);
     return location;
   };
+  const positionLocation = attribute("aPosition");
   const gridLocation = attribute("aGrid");
   const faceLocation = attribute("aFace");
   const uniformNames = [
     "uData",
     "uDataSize",
-    "uOrigin",
-    "uCell",
-    "uFlatZigzag",
     "uMiura",
     "uResolution",
     "uPixelRatio",
@@ -310,6 +305,7 @@ function createRendererWithResources(
     "uFrontWarmth",
     "uCreaseOpacity",
     "uCreaseWidth",
+    "uValleyShade",
     "uGrain",
     "uVignette",
   ] as const;
@@ -333,6 +329,7 @@ function createRendererWithResources(
   let boundRuntime: FoldingHabitRuntime | null = null;
   let dirty = true;
   let uniformKey = "";
+  let lastLightKey = "";
 
   const bindGrid = (runtime: FoldingHabitRuntime): GridBinding => {
     const { columns, rows } = runtime;
@@ -343,19 +340,21 @@ function createRendererWithResources(
     }
     const grid = new Float32Array(vertexCount * 2);
     const face = new Float32Array(vertexCount * 2);
+    const corners = new Int32Array(vertexCount);
     const indices = new Uint16Array(faceCount * 6);
     let vertex = 0;
     let index = 0;
     for (let j = 0; j < rows - 1; j += 1) {
       for (let i = 0; i < columns - 1; i += 1) {
         const base = vertex;
-        const corners = [
+        const cornerCells = [
           [i, j],
           [i + 1, j],
           [i + 1, j + 1],
           [i, j + 1],
         ] as const;
-        for (const [ci, cj] of corners) {
+        for (const [ci, cj] of cornerCells) {
+          corners[vertex] = cj * columns + ci;
           grid[vertex * 2] = ci;
           grid[vertex * 2 + 1] = cj;
           face[vertex * 2] = i;
@@ -371,6 +370,9 @@ function createRendererWithResources(
       }
     }
 
+    const positions = new Float32Array(vertexCount * 2);
+    gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, gridBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, grid, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, faceBuffer);
@@ -395,6 +397,8 @@ function createRendererWithResources(
       columns,
       rows,
       indexCount: indices.length,
+      corners,
+      positions,
       data,
       previous: new Uint8Array(data.length),
     };
@@ -430,23 +434,49 @@ function createRendererWithResources(
     return changed;
   };
 
+  const applyLight = (light: { x: number; y: number; z: number }): void => {
+    const unit = normalized(light);
+    const halfVector = normalized({ x: unit[0], y: unit[1], z: unit[2] + 1 });
+    gl.uniform3fv(uniforms.uLight, unit);
+    gl.uniform3fv(uniforms.uHalfVector, halfVector);
+    gl.uniform1f(uniforms.uFlatLambert, unit[2]);
+    gl.uniform1f(
+      uniforms.uFlatSheen,
+      Math.pow(Math.max(0, halfVector[2]), SHEEN_POWER),
+    );
+  };
+
+  const fillPositions = (
+    nodes: readonly { position: { x: number; y: number } }[],
+    grid: GridBinding,
+  ): boolean => {
+    const { positions, corners } = grid;
+    if (nodes.length !== grid.columns * grid.rows) return false;
+    let changed = false;
+    for (let vertex = 0; vertex < corners.length; vertex += 1) {
+      const position = nodes[corners[vertex]!]!.position;
+      const offset = vertex * 2;
+      if (
+        !changed &&
+        (Math.abs(positions[offset]! - position.x) > 0.02 ||
+          Math.abs(positions[offset + 1]! - position.y) > 0.02)
+      ) {
+        changed = true;
+      }
+      positions[offset] = position.x;
+      positions[offset + 1] = position.y;
+    }
+    return changed;
+  };
+
   const applyUniforms = (
     habit: FoldingHabitConfig,
     runtime: FoldingHabitRuntime,
   ): void => {
     const palette = habit.palette;
     const sectorAngle = (habit.miura.sectorAngleDegrees * Math.PI) / 180;
-    const light = normalized(palette.light);
-    const halfVector = normalized({
-      x: light[0],
-      y: light[1],
-      z: light[2] + 1,
-    });
     gl.uniform1i(uniforms.uData, 0);
     gl.uniform2f(uniforms.uDataSize, runtime.columns, runtime.rows);
-    gl.uniform2f(uniforms.uOrigin, runtime.originX, runtime.originY);
-    gl.uniform2f(uniforms.uCell, runtime.columnWidth, runtime.rowHeight);
-    gl.uniform1f(uniforms.uFlatZigzag, runtime.flatZigzag);
     gl.uniform3f(
       uniforms.uMiura,
       runtime.rowHeight,
@@ -460,13 +490,6 @@ function createRendererWithResources(
     gl.uniform3fv(uniforms.uPaperShadow, toVec3(palette.paperShadow));
     gl.uniform3fv(uniforms.uCrease, toVec3(palette.crease));
     gl.uniform3fv(uniforms.uFoldFront, toVec3(palette.foldFront));
-    gl.uniform3fv(uniforms.uLight, light);
-    gl.uniform3fv(uniforms.uHalfVector, halfVector);
-    gl.uniform1f(uniforms.uFlatLambert, light[2]);
-    gl.uniform1f(
-      uniforms.uFlatSheen,
-      Math.pow(Math.max(0, halfVector[2]), SHEEN_POWER),
-    );
     gl.uniform1f(uniforms.uReliefGain, palette.reliefGain);
     gl.uniform1f(uniforms.uFrontWarmth, palette.frontWarmth);
     gl.uniform1f(uniforms.uCreaseOpacity, palette.creaseOpacity);
@@ -474,6 +497,7 @@ function createRendererWithResources(
       uniforms.uCreaseWidth,
       Math.max(0.6, runtime.columnWidth * 0.022),
     );
+    gl.uniform1f(uniforms.uValleyShade, palette.valleyShade);
     gl.uniform1f(uniforms.uGrain, palette.grainOpacity);
     gl.uniform1f(uniforms.uVignette, palette.vignette);
   };
@@ -511,7 +535,11 @@ function createRendererWithResources(
         uniformKey = "";
       }
 
-      const changed = fillData(runtime, binding);
+      const dataChanged = fillData(runtime, binding);
+      const moved = fillPositions(state.topology.nodes, binding);
+      const light = runtime.light;
+      const lightKey = `${light.x.toFixed(4)},${light.y.toFixed(4)},${light.z.toFixed(4)}`;
+      const changed = dataChanged || moved || lightKey !== lastLightKey;
       const palette = habit.palette;
       const key = [
         palette.paper,
@@ -519,10 +547,8 @@ function createRendererWithResources(
         palette.paperShadow,
         palette.crease,
         palette.foldFront,
-        palette.light.x,
-        palette.light.y,
-        palette.light.z,
         palette.reliefGain,
+        palette.valleyShade,
         palette.frontWarmth,
         palette.creaseOpacity,
         palette.grainOpacity,
@@ -541,6 +567,8 @@ function createRendererWithResources(
         applyUniforms(habit, runtime);
         uniformKey = key;
       }
+      applyLight(light);
+      lastLightKey = lightKey;
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -556,6 +584,10 @@ function createRendererWithResources(
         binding.data,
       );
 
+      gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, binding.positions);
+      gl.enableVertexAttribArray(positionLocation);
+      gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, gridBuffer);
       gl.enableVertexAttribArray(gridLocation);
       gl.vertexAttribPointer(gridLocation, 2, gl.FLOAT, false, 0, 0);
@@ -570,6 +602,7 @@ function createRendererWithResources(
     },
 
     dispose() {
+      gl.deleteBuffer(positionBuffer);
       gl.deleteBuffer(gridBuffer);
       gl.deleteBuffer(faceBuffer);
       gl.deleteBuffer(indexBuffer);
