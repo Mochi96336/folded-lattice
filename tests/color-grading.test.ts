@@ -8,6 +8,7 @@ import type {
 import { creaseConfigKey } from "../src/features/crease/config";
 import { pulseConfigKey } from "../src/features/membrane/config";
 import { contourConfigKey } from "../src/features/tideArchive/config";
+import { foldingHabitConfigKey } from "../src/features/foldingHabit/config";
 import { creatureConfigKey } from "../src/features/wanderingInk/config";
 import { resolvePreset } from "../src/presets/registry";
 import {
@@ -150,6 +151,12 @@ describe("wallpaper color grading", () => {
         presetId: "tide-archive",
         getFeatureColor: (config) =>
           config.modules.require(contourConfigKey).presentColor,
+      },
+      {
+        alias: "habit",
+        presetId: "folding-habit",
+        getFeatureColor: (config) =>
+          config.modules.require(foldingHabitConfigKey).palette.front,
       },
     ];
 

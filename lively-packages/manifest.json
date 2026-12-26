@@ -84,6 +84,23 @@
         "quality",
         "targetFps"
       ]
+    },
+    {
+      "slug": "folding-habit",
+      "preset": "folding-habit",
+      "title": "Folded Lattice — Folding Habit",
+      "description": "A sheet of indigo origami paper folds over one corner at a time, shows its pale back and opens again; every fold leaves a crease, and new folds start from the old ones.",
+      "tags": ["generative", "origami", "paper", "interactive"],
+      "properties": [
+        "brightness",
+        "temperature",
+        "tint",
+        "memoryStrength",
+        "motionSpeed",
+        "mouseInteraction",
+        "quality",
+        "targetFps"
+      ]
     }
   ]
 }

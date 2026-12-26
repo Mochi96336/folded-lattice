@@ -39,6 +39,7 @@ platform adapter → property bindings
 - `features/membrane/config.ts`：pulse、wave 與 legacy memory 設定
 - `features/crease/config.ts`：crease 與 crease life 設定
 - `features/tideArchive/config.ts`：contour 設定
+- `features/foldingHabit/config.ts`：摺法規則、摺痕記憶與 palette 設定
 - `features/wanderingInk/config.ts`：creature 設定
 
 ### State
@@ -146,6 +147,7 @@ Contour renderer 是 Tide Archive 專屬的 renderer，讀取 Tide Archive conto
 | Crumpled Paper | crease topology | WebGL paper，Canvas fallback | crease、crease life |
 | Wandering Ink | Delaunay | Canvas ink | creature、ink wick |
 | Tide Archive | crease topology | Canvas contours | crease、contour archive |
+| Folding Habit | 單張紙（4 個角） | Canvas 2D 摺角與摺痕 | fold planner、crease memory |
 
 ### ResourceStore
 
@@ -170,6 +172,20 @@ renderer 由 preset 的 `createRenderer()` 建立，並實作共享的 `Renderer
 需要 WebGL fallback 的 preset 在自己的 renderer factory 內替換 canvas 並回傳新的 canvas 與 renderer。app runtime manager 只接收 `PresetRendererResult`，不保存任何作品專屬的渲染判斷。
 
 目前 `core/render` 不再讀取 Crease feature；Crumpled Paper 與 Tide Archive renderer 都位於各自的 feature 目錄。
+
+Folding Habit 全部位於 `src/features/foldingHabit/`，只依賴 core contract、math、state 與 types：
+
+```text
+src/features/foldingHabit/
+  config.ts         摺法規則、摺痕記憶與 palette 設定
+  state.ts          FoldingHabitRuntime（摺痕、正在進行的摺、指標狀態）與 resource key
+  geometry.ts       摺線、多邊形裁切、垂直平分線與摺疊仿射變換
+  sheet.ts          單張紙的 topology builder（4 個角、2 個三角形）與 runtime 建立
+  foldSystem.ts     規劃下一道摺、摺起／停留／攤開、留下摺痕、指標拖曳
+  sheetRenderer.ts  Canvas 2D renderer：紙面、摺痕、翻起的紙角與陰影
+```
+
+它不使用 spring／integration systems。`foldSystem` 每隔一段時間規劃一道摺：摺線角度是 22.5° 的倍數，並通過紙已經「知道」的點（邊長的 1/2、1/4、1/8，或既有摺痕的端點與交點），翻起的部分只占紙面 1.2–5%，且不能是細長條。摺完後摺線成為一條摺痕；同一條線再摺一次會加深它。renderer 把摺痕和摺痕之間的面快取在一張離屏 canvas 上，只在摺痕改變或每 2 秒淡出時重畫；翻起的紙角用一個仿射變換 `p − n·d·(1 − cos φ)` 直接畫出（φ = π 時就是鏡射），沒有摺、也沒有剛落下的摺痕時完全不重繪。共享 nodes 只保留紙的四個角，摺起時第一個角的 z 會被抬高，讓讀取共享 mesh 的程式知道紙正在摺。
 
 ### Property bindings
 

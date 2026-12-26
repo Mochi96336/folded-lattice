@@ -5,6 +5,7 @@ import {
   type PropertyBinding,
 } from "../core/propertyBindings";
 import { creaseConfigKey } from "../features/crease/config";
+import { foldingHabitConfigKey } from "../features/foldingHabit/config";
 import { pulseConfigKey } from "../features/membrane/config";
 import { contourConfigKey } from "../features/tideArchive/config";
 import { creatureConfigKey } from "../features/wanderingInk/config";
@@ -84,6 +85,15 @@ function presetColorReferences(
       colorReference(contour, "lowFieldColor"),
       colorReference(contour, "highFieldColor"),
       colorReference(contour, "legacyColor"),
+    );
+  } else if (presetId === "folding-habit") {
+    const palette = config.modules.require(foldingHabitConfigKey).palette;
+    references.push(
+      colorReference(palette, "front"),
+      colorReference(palette, "back"),
+      colorReference(palette, "under"),
+      colorReference(palette, "creaseLight"),
+      colorReference(palette, "creaseShadow"),
     );
   }
 

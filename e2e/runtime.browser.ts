@@ -162,6 +162,13 @@ const presetCases = [
     expectedId: "tide-archive",
     label: "tide-archive",
   },
+  { query: "habit", expectedId: "folding-habit", label: "habit" },
+  {
+    query: "folding-habit",
+    expectedId: "folding-habit",
+    label: "folding-habit",
+  },
+  { query: "origami", expectedId: "folding-habit", label: "origami" },
 ] as const;
 
 for (const presetCase of presetCases) {
@@ -226,6 +233,8 @@ test("switches presets through the Lively bridge", async ({ page }) => {
   await waitForRuntime(page, "wandering-ink");
   await page.evaluate(() => window.livelyPropertyListener?.("preset", 3));
   await waitForRuntime(page, "tide-archive");
+  await page.evaluate(() => window.livelyPropertyListener?.("preset", 4));
+  await waitForRuntime(page, "folding-habit");
 
   expect(unexpectedBrowserErrors(errors)).toEqual([]);
 });

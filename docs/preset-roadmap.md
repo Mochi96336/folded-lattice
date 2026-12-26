@@ -8,6 +8,7 @@
 - **Crumpled Paper**：有 crease topology 與 crease life 的紙面，使用 WebGL paper 為主，Canvas 為 fallback。
 - **Wandering Ink**：一條會漫遊並刻入紙面的 ink creature，使用 Delaunay lattice 與 Canvas ink renderer。
 - **Tide Archive**：慢速潮汐穿過摺疊場，只顯示相交高度與歷史痕跡，使用 crease topology 與 Canvas contour renderer。
+- **Folding Habit**：一張深靛色摺紙每次摺起一個角、露出淺色背面再攤開，留下一道摺痕；摺線只走 22.5° 倍數並通過參考點與舊摺痕，紙慢慢畫出自己的摺線圖。Canvas 2D，不需要 WebGL。
 
 ## 規劃中：Stress Cartography
 
