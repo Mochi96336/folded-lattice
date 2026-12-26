@@ -23,9 +23,23 @@ export interface StressLoad {
   strength: number;
   /** How far, in pixels along its paths, the force has run. */
   front: number;
+  /** Length of its longest path, where the front stops. */
+  reach: number;
+  /** Seconds the front takes to run its whole reach. */
+  travel: number;
   byPointer: boolean;
   /** A pointer load holds while the press lasts. */
   held: boolean;
+}
+
+/** One force path of the current load, as lattice nodes from the load out. */
+export interface StressPath {
+  nodes: number[];
+  edges: number[];
+  /** Length along the lattice, in pixels. */
+  length: number;
+  /** True when the path ends at the anchor. */
+  reached: boolean;
 }
 
 export interface StressCartographyRuntime {
@@ -35,6 +49,10 @@ export interface StressCartographyRuntime {
   spacing: number;
   anchors: StressAnchor[];
   load: StressLoad | null;
+  /** Counts loads, so a renderer can tell a new one from the last. */
+  loadSerial: number;
+  /** The current load's force paths, longest detours already left out. */
+  paths: StressPath[];
   /** Per edge: how many of the current load's paths use it. */
   flux: Float32Array;
   /** Per edge: path length from the load to it, for the running front. */

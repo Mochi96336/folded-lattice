@@ -131,7 +131,7 @@ function createConfig(): FoldedLatticeConfig {
       fallSeconds: 3.5,
       growSpeedRatio: 0.32,
       seeds: 10,
-      spreadDegrees: 100,
+      spreadDegrees: 70,
       merge: 0.55,
       habit: 0.8,
       minimumReachRatio: 0.18,

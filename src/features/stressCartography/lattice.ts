@@ -64,6 +64,8 @@ export function createStressCartographyRuntime(
     spacing: medianEdgeLength(topology),
     anchors: placeAnchors(viewport.width, viewport.height, cartography.anchors.count, random),
     load: null,
+    loadSerial: 0,
+    paths: [],
     flux: new Float32Array(edges),
     arrive: new Float32Array(edges).fill(Infinity),
     live: new Float32Array(edges),

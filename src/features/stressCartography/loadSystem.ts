@@ -9,6 +9,7 @@ import {
   stressCartographyRuntimeKey,
   type StressCartographyRuntime,
   type StressLoad,
+  type StressPath,
 } from "./state";
 
 /** Where an anchor is now: it wanders slowly around its home. */
@@ -77,6 +78,7 @@ export function routeForce(
   const { flux, arrive, memory } = runtime;
   flux.fill(0);
   arrive.fill(Infinity);
+  runtime.paths = [];
   if (topology.nodes.length === 0) return;
   const rules = cartography.loads;
   const spacing = runtime.spacing;
@@ -87,16 +89,21 @@ export function routeForce(
   const seeds = Math.max(1, Math.round(rules.seeds));
   const maximumSteps = Math.ceil((4 * (runtime.width + runtime.height)) / Math.max(1, spacing));
   const nodes = topology.nodes;
+  const candidates: StressPath[] = [];
 
   for (let seed = 0; seed < seeds; seed += 1) {
     const heading = base + ((seed + 0.5) / seeds - 0.5) * spread + (runtime.random() - 0.5) * 0.12;
     const seen = new Set<number>([start]);
     let current = start;
     let distance = 0;
+    const path: StressPath = { nodes: [start], edges: [], length: 0, reached: false };
     for (let step = 0; step < maximumSteps; step += 1) {
       const node = nodes[current]!;
       const { x, y } = node.position;
-      if (Math.hypot(x - load.targetX, y - load.targetY) < capture) break;
+      if (Math.hypot(x - load.targetX, y - load.targetY) < capture) {
+        path.reached = true;
+        break;
+      }
       if (x < -spacing || y < -spacing || x > runtime.width + spacing || y > runtime.height + spacing) break;
       // The first steps leave the load in the seed's own direction, so the
       // paths fan out; after that the field leads.
@@ -131,9 +138,34 @@ export function routeForce(
       const next = nodes[bestNode]!.position;
       distance += Math.hypot(next.x - x, next.y - y);
       flux[bestEdge] = flux[bestEdge]! + 1;
-      arrive[bestEdge] = Math.min(arrive[bestEdge]!, distance);
+      path.nodes.push(bestNode);
+      path.edges.push(bestEdge);
       seen.add(bestNode);
       current = bestNode;
+    }
+    path.length = distance;
+    candidates.push(path);
+  }
+
+  // Keep the paths that carry the force home without a long detour; wide
+  // loops around the edge of the fan read as noise, not as force.
+  const straight = Math.hypot(load.targetX - load.x, load.targetY - load.y);
+  const reached = candidates.filter((path) => path.reached).sort((a, b) => a.length - b.length);
+  let kept = reached.filter((path) => path.length <= straight * 1.45);
+  if (kept.length < 3) kept = reached.slice(0, Math.min(3, reached.length));
+  if (kept.length === 0) kept = candidates.filter((path) => path.edges.length > 0);
+  runtime.paths = kept;
+
+  flux.fill(0);
+  for (const path of kept) {
+    let along = 0;
+    for (let index = 0; index < path.edges.length; index += 1) {
+      const a = nodes[path.nodes[index]!]!.position;
+      const b = nodes[path.nodes[index + 1]!]!.position;
+      along += Math.hypot(b.x - a.x, b.y - a.y);
+      const edge = path.edges[index]!;
+      flux[edge] = flux[edge]! + 1;
+      arrive[edge] = Math.min(arrive[edge]!, along);
     }
   }
 }
@@ -202,11 +234,19 @@ export function startLoad(
     fall: rules.fallSeconds * pace,
     strength: 0,
     front: 0,
+    reach: 0,
+    travel: 1,
     byPointer,
     held: byPointer,
   };
   runtime.load = load;
+  runtime.loadSerial += 1;
   routeForce(topology, runtime, cartography, load);
+  load.reach = runtime.paths.reduce((longest, path) => Math.max(longest, path.length), 0);
+  // The front starts quick and slows as it nears the anchor (ease-out), so
+  // it takes longer than the plain speed would.
+  const speed = rules.growSpeedRatio * Math.min(runtime.width, runtime.height) * Math.max(0.05, rules.timeScale);
+  load.travel = Math.max(0.6, (load.reach / Math.max(1, speed)) * 1.6);
   if (byPointer) runtime.pointerLoads += 1;
   else runtime.loads += 1;
   return load;
@@ -264,8 +304,9 @@ export const loadSystem: SimulationSystem = {
     if (load) {
       load.time += deltaSeconds;
       load.strength = strength = loadStrength(load);
-      load.front +=
-        deltaSeconds * rules.growSpeedRatio * Math.min(runtime.width, runtime.height) * Math.max(0.05, rules.timeScale);
+      // The weight settles first; then its force sets off.
+      const progress = clamp((load.time - load.rise * 0.35) / load.travel, 0, 1);
+      load.front = load.reach * (1 - (1 - progress) ** 3);
       if (!load.held && load.time >= load.rise + load.hold + load.fall) {
         runtime.load = null;
         flux.fill(0);

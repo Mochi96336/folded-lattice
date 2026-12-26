@@ -184,7 +184,7 @@ src/features/stressCartography/
   stressRenderer.ts  Canvas 2D renderer：晶格、力走過的路徑地圖與正在傳導的力
 ```
 
-它不使用 spring／integration systems，晶格也不移動。每次 load 出現時，`routeForce` 從 load 所在的 node 放出一束路徑：前兩步沿各自的方向散開，之後每一步選擇最順著「load 為源、anchor 為匯」偶極場的 edge；已被同一次 load 其他路徑使用的 edge 與 memory 高的 edge 會加分，所以路徑會匯成主幹，也會沿用以前走過的路。`flux` 記錄每條 edge 被幾條路徑使用，`arrive` 記錄力沿路徑到達它的距離，讓力像前緣一樣從 load 跑向 anchor。memory 依 flux 非線性累積、依半衰期衰退；renderer 把晶格與 memory 快取在離屏 canvas，只在 memory 變化或每 2 秒淡出時重畫，沒有 load、也沒有殘留的 live 時完全不重繪。
+它不使用 spring／integration systems，晶格也不移動。每次 load 出現時，`routeForce` 從 load 所在的 node 放出一束路徑：前兩步沿各自的方向散開，之後每一步選擇最順著「load 為源、anchor 為匯」偶極場的 edge；已被同一次 load 其他路徑使用的 edge 與 memory 高的 edge 會加分，所以路徑會匯成主幹，也會沿用以前走過的路。`flux` 記錄每條 edge 被幾條路徑使用，`arrive` 記錄力沿路徑到達它的距離，讓力像前緣一樣從 load 跑向 anchor。memory 依 flux 非線性累積、依半衰期衰退。比直線距離長 45% 以上的繞遠路徑在 routing 後就丟掉，留下的路徑存在 `runtime.paths`；renderer 把它們平滑成曲線、以加法疊光畫出前端與穩定的光，受力期間把舊地圖壓暗。renderer 把晶格與 memory 快取在離屏 canvas，只在 memory 變化或每 2 秒淡出時重畫，沒有 load、也沒有殘留的 live 時完全不重繪。
 
 ### Property bindings
 
