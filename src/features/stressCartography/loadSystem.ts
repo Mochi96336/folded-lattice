@@ -114,10 +114,13 @@ export function routeForce(
         const oy = nodes[other]!.position.y - y;
         const length = Math.hypot(ox, oy) || 1;
         const alignment = (ox * fx + oy * fy) / (length * magnitude);
-        if (alignment < 0.15) continue;
-        const score =
-          alignment +
-          (step < 2 ? 0 : (flux[edgeIndex]! > 0 ? rules.merge : 0) + rules.habit * memory[edgeIndex]!);
+        // Off-axis edges are a last resort, so a path never dead-ends.
+        if (alignment < -0.2) continue;
+        const preference =
+          step < 2 ? 0 : (flux[edgeIndex]! > 0 ? rules.merge : 0) + rules.habit * memory[edgeIndex]!;
+        // Preferences scale with alignment: an old path pulls only where it
+        // also leads toward the anchor.
+        const score = alignment > 0.15 ? alignment * (1 + preference) : alignment - 1;
         if (score > bestScore) {
           bestScore = score;
           bestEdge = edgeIndex;

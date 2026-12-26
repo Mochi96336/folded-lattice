@@ -124,10 +124,10 @@ function createConfig(): FoldedLatticeConfig {
 
   const cartography: StressCartographyConfig = {
     loads: {
-      meanInterval: 11,
+      meanInterval: 18,
       firstDelay: 0.8,
       riseSeconds: 1.2,
-      holdSeconds: 6,
+      holdSeconds: 5,
       fallSeconds: 3.5,
       growSpeedRatio: 0.32,
       seeds: 10,
