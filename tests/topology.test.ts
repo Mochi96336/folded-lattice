@@ -107,9 +107,11 @@ describe("topology builders", () => {
     if (name === "folding-habit") {
       const runtime = getFoldingHabitRuntime(state);
       expect(runtime).toBeDefined();
-      expect(runtime!.columns * runtime!.rows).toBe(first.topology.nodes.length);
-      expect(runtime!.fold).toHaveLength(first.topology.nodes.length);
-      expect(runtime!.memory).toHaveLength(first.topology.nodes.length);
+      // The sheet is one rectangle; its creases start empty.
+      expect(first.topology.nodes).toHaveLength(4);
+      expect(runtime!.width).toBeGreaterThan(0);
+      expect(runtime!.height).toBeGreaterThan(0);
+      expect(runtime!.creases).toHaveLength(0);
     }
   });
 });

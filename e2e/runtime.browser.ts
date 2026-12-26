@@ -168,7 +168,7 @@ const presetCases = [
     expectedId: "folding-habit",
     label: "folding-habit",
   },
-  { query: "miura", expectedId: "folding-habit", label: "miura" },
+  { query: "origami", expectedId: "folding-habit", label: "origami" },
 ] as const;
 
 for (const presetCase of presetCases) {

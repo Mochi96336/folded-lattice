@@ -23,7 +23,7 @@ describe("preset registry", () => {
     ["tide-archive", "tide-archive"],
     ["habit", "folding-habit"],
     ["folding-habit", "folding-habit"],
-    ["miura", "folding-habit"],
+    ["origami", "folding-habit"],
   ])("resolves %s to %s", (name, id) => {
     expect(resolvePreset(name).id).toBe(id);
   });

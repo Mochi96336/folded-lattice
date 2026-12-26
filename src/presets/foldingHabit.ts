@@ -9,27 +9,25 @@ import {
   createTargetFpsBinding,
 } from "../core/propertyBindings";
 import type { PropertyBinding } from "../core/propertyBindings";
-import { createCanvasHabitRenderer } from "../features/foldingHabit/canvasHabitRenderer";
 import {
   foldingHabitConfigKey,
   type FoldingHabitConfig,
 } from "../features/foldingHabit/config";
-import { foldMediumSystem } from "../features/foldingHabit/foldMedium";
-import { miuraTopologyBuilder } from "../features/foldingHabit/miura";
-import { createWebglHabitRenderer } from "../features/foldingHabit/webglHabitRenderer";
+import { foldSystem } from "../features/foldingHabit/foldSystem";
+import { sheetTopologyBuilder } from "../features/foldingHabit/sheet";
+import { createSheetRenderer } from "../features/foldingHabit/sheetRenderer";
 
 function createConfig(): FoldedLatticeConfig {
   const config: FoldedLatticeConfig = {
     topology: {
-      // Vertices of the Miura grid across the screen; the pattern is
-      // regular, so this only sets the pleat size.
-      nodeCount: 1350,
+      // The shared mesh is just the sheet's four corners.
+      nodeCount: 4,
       minimumDistanceRatio: 0,
       marginRatio: 0,
       pinBoundary: true,
       randomSeed: 61803,
     },
-    // The sheet is folded kinematically by the medium; no springs run.
+    // The sheet folds rigidly along straight lines; no springs run.
     physics: {
       springStrength: 0,
       planarSpringStrength: 0,
@@ -52,7 +50,7 @@ function createConfig(): FoldedLatticeConfig {
         wanderStrength: 0,
       },
       ambient: { strength: 0, scale: 0.002, speed: 0.03 },
-      // Pointer strength is a plain multiplier for the medium's pointer.
+      // The pointer folds the sheet by dragging; strength is unused.
       pointer: {
         enabled: true,
         radiusRatio: 0.12,
@@ -71,7 +69,7 @@ function createConfig(): FoldedLatticeConfig {
       triangleDecayRate: 0,
       maximumMemory: 1,
     },
-    // Unused: reveal is the light on the facets, computed by the renderer.
+    // Unused: the renderer draws the sheet, its creases and the flap.
     reveal: {
       edgeBaseVisibility: 0,
       edgeTensionThreshold: 1,
@@ -122,57 +120,38 @@ function createConfig(): FoldedLatticeConfig {
   };
 
   const habit: FoldingHabitConfig = {
-    miura: {
-      sectorAngleDegrees: 63,
-      rowAspect: 1.18,
-      maximumFoldDegrees: 68,
-      restingFoldDegrees: 4,
-      overscanCells: 6,
-    },
-    medium: {
+    folds: {
+      angleStepDegrees: 22.5,
+      minimumFlap: 0.012,
+      maximumFlap: 0.05,
+      maximumPointerFlap: 0.35,
+      habit: 0.65,
+      meanInterval: 14,
+      firstDelay: 1.2,
+      liftSeconds: 2.2,
+      holdSeconds: 3.5,
+      releaseSeconds: 2.4,
+      maximumAngleDegrees: 172,
       timeScale: 1,
-      excitationA: 0.78,
-      excitationB: 0.12,
-      epsilon: 0.025,
-      diffusionAlong: 22,
-      diffusionAcross: 9,
-      terrainVariation: 0.22,
-      terrainScale: 8,
-      terrainDrift: 0.0045,
-      meanEventInterval: 15,
-      activityBudget: 0.12,
-      inhibition: 0.25,
-      memoryGain: 0.09,
-      memoryDecay: 0.0028,
-      memoryThresholdDrop: 0.05,
-      touchThresholdDrop: 0.05,
-      touchGain: 0.9,
-      touchDecay: 0.012,
-      pointerRadiusCells: 3.2,
-      pointerStimulus: 1,
     },
-    motion: {
-      contraction: 0.6,
-      lightSweepSeconds: 80,
-      lightElevationDegrees: 30,
-      lightAzimuthDegrees: -115,
-      lightSwingDegrees: 50,
-      seededPaths: 3,
-      seededMemory: 0.62,
+    memory: {
+      lifetimeSeconds: 420,
+      maximumCreases: 48,
+      newStrength: 0.55,
+      refoldStrength: 0.3,
     },
     palette: {
-      paper: "#182031",
-      paperLit: "#d2dbea",
-      paperShadow: "#04060b",
-      crease: "#c9d2df",
-      foldFront: "#d8c39a",
-      light: { x: -0.3, y: -0.64, z: 0.71 },
-      reliefGain: 1.35,
-      grainOpacity: 0.06,
-      creaseOpacity: 0.32,
-      valleyShade: 0.35,
-      frontWarmth: 0.42,
-      vignette: 0.3,
+      front: "#1f2c4c",
+      back: "#c4bdac",
+      under: "#111a2e",
+      creaseLight: "#b9c6de",
+      creaseShadow: "#05070c",
+      light: { x: -0.4, y: -0.6, z: 0.69 },
+      facetContrast: 0.14,
+      creaseOpacity: 1,
+      grainOpacity: 0.08,
+      vignette: 0.4,
+      shadowOpacity: 0.45,
     },
   };
   config.modules.set(foldingHabitConfigKey, habit);
@@ -184,32 +163,21 @@ function createPropertyBindings(
 ): PropertyBinding[] {
   const habit = config.modules.require(foldingHabitConfigKey);
   const defaults = {
-    nodeCount: config.topology.nodeCount,
-    memoryGain: habit.medium.memoryGain,
-    memoryThresholdDrop: habit.medium.memoryThresholdDrop,
-    timeScale: habit.medium.timeScale,
-    pointerStrength: config.fields.pointer.strength,
+    lifetimeSeconds: habit.memory.lifetimeSeconds,
+    timeScale: habit.folds.timeScale,
   };
 
   return [
-    createScaledNumberBinding("nodeCount", 100, (scale, context) => {
-      config.topology.nodeCount = Math.round(defaults.nodeCount * scale);
-      context.scheduleTopologyRebuild();
-    }),
     createScaledNumberBinding("memoryStrength", 100, (scale) => {
-      // Memory strength is how strongly the paper keeps its habits.
-      habit.medium.memoryGain = defaults.memoryGain * scale;
-      habit.medium.memoryThresholdDrop = defaults.memoryThresholdDrop * scale;
+      // Memory strength is how long the paper keeps its creases.
+      habit.memory.lifetimeSeconds = Math.max(1, defaults.lifetimeSeconds * scale);
       config.memory.enabled = scale > 0;
     }),
     createScaledNumberBinding("motionSpeed", 100, (scale) => {
-      habit.medium.timeScale = defaults.timeScale * scale;
+      habit.folds.timeScale = defaults.timeScale * scale;
     }),
     createBooleanBinding("mouseInteraction", (enabled) => {
       config.fields.pointer.enabled = enabled;
-    }),
-    createScaledNumberBinding("mouseStrength", 100, (scale) => {
-      config.fields.pointer.strength = defaults.pointerStrength * scale;
     }),
     createQualityBinding((maximumDevicePixelRatio, context) => {
       config.performance.maximumDevicePixelRatio = maximumDevicePixelRatio;
@@ -225,37 +193,22 @@ function createRenderer(
   canvas: HTMLCanvasElement,
   _config: FoldedLatticeConfig,
 ): PresetRendererResult {
-  try {
-    return {
-      canvas,
-      renderer: createWebglHabitRenderer(canvas),
-    };
-  } catch (error) {
-    console.error(
-      "WebGL folding-habit renderer unavailable, falling back:",
-      error,
-    );
-
-    const replacement = canvas.cloneNode(false) as HTMLCanvasElement;
-    canvas.replaceWith(replacement);
-
-    return {
-      canvas: replacement,
-      renderer: createCanvasHabitRenderer(replacement),
-    };
-  }
+  return {
+    canvas,
+    renderer: createSheetRenderer(canvas),
+  };
 }
 
 export const foldingHabitPreset: PresetDefinition = {
   id: "folding-habit",
-  aliases: ["habit", "folding-habit", "miura"],
+  aliases: ["habit", "folding-habit", "origami"],
   displayName: "Folding Habit",
   description:
-    "A Miura-ori sheet of indigo paper folds in slow waves; every fold leaves a crease, and the paper learns to fold where it has folded before.",
+    "A sheet of indigo origami paper folds over one corner or edge at a time, shows its pale back and opens again; every fold leaves its crease, and new folds start from the old ones, so the paper draws its own crease pattern.",
   createConfig,
   createRenderer,
-  topologyBuilder: miuraTopologyBuilder,
+  topologyBuilder: sheetTopologyBuilder,
   createPropertyBindings,
-  simulationSystems: [foldMediumSystem],
+  simulationSystems: [foldSystem],
   frameSystems: [pointerSmoothingSystem],
 };

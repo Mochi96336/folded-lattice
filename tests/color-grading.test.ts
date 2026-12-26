@@ -156,7 +156,7 @@ describe("wallpaper color grading", () => {
         alias: "habit",
         presetId: "folding-habit",
         getFeatureColor: (config) =>
-          config.modules.require(foldingHabitConfigKey).palette.paperLit,
+          config.modules.require(foldingHabitConfigKey).palette.front,
       },
     ];
 

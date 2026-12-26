@@ -1,23 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { createEngine } from "../src/core/createEngine";
 import type { PropertyBindingContext } from "../src/core/propertyBindings";
-import type { Renderer } from "../src/core/contracts";
 import { createEmptySimulationState } from "../src/core/state";
 import { foldingHabitConfigKey } from "../src/features/foldingHabit/config";
 import {
-  foldMediumSystem,
-  stimulate,
-} from "../src/features/foldingHabit/foldMedium";
+  creaseVisibility,
+  flapFraction,
+  foldAngle,
+  foldSystem,
+  leaveCrease,
+  planFold,
+} from "../src/features/foldingHabit/foldSystem";
 import {
-  createHabitPalette,
-  sampleFacet,
-  shadeFacet,
-  type FacetSample,
-} from "../src/features/foldingHabit/habitShading";
-import {
-  miuraFacetNormal,
-  miuraStep,
-} from "../src/features/foldingHabit/miura";
+  applyTransform,
+  bisectorFold,
+  clipPolygon,
+  foldTransform,
+  lineAngle,
+  lineThrough,
+  polygonArea,
+  rectangle,
+  sameLine,
+  segmentInRectangle,
+  signedDistance,
+} from "../src/features/foldingHabit/geometry";
 import {
   getFoldingHabitRuntime,
   type FoldingHabitRuntime,
@@ -25,284 +30,212 @@ import {
 import { foldingHabitPreset } from "../src/presets/foldingHabit";
 
 const viewport = { width: 960, height: 540, devicePixelRatio: 1 };
-const renderer: Renderer = { resize() {}, render() {}, dispose() {} };
 
-function createSheet() {
+function createSheet(size = viewport) {
   const config = foldingHabitPreset.createConfig();
-  const state = createEmptySimulationState(viewport);
-  const built = foldingHabitPreset.topologyBuilder.build(viewport, config);
+  const state = createEmptySimulationState(size);
+  const built = foldingHabitPreset.topologyBuilder.build(size, config);
   state.topology = built.topology;
   built.initializeResources?.(state.resources);
   const runtime = getFoldingHabitRuntime(state) as FoldingHabitRuntime;
-  return { config, state, runtime };
+  const habit = config.modules.require(foldingHabitConfigKey);
+  return { config, state, runtime, habit };
 }
 
-function advance(
-  sheet: ReturnType<typeof createSheet>,
-  seconds: number,
-  onStep?: () => void,
-): void {
+function advance(sheet: ReturnType<typeof createSheet>, seconds: number, onStep?: () => void) {
   const steps = Math.round(seconds * 60);
   for (let step = 0; step < steps; step += 1) {
-    foldMediumSystem.update(sheet.state, sheet.config, 1 / 60);
+    foldSystem.update(sheet.state, sheet.config, 1 / 60);
     onStep?.();
   }
 }
 
-function maximum(values: Float32Array): number {
-  let result = 0;
-  for (const value of values) result = Math.max(result, value);
-  return result;
+/** A line's angle folded into [0, π), counted in steps of the given size. */
+function stepsOf(angle: number, step: number): number {
+  const folded = ((angle % Math.PI) + Math.PI) % Math.PI;
+  return folded / step;
 }
 
-describe("Miura-ori kinematics", () => {
-  it.each([0, 0.25, 0.6, 1, 1.4])(
-    "keeps every facet rigid at fold %s",
-    (fold: number) => {
-      const straight = 1.3;
-      const zigzag = 1.1;
-      const sector = (63 * Math.PI) / 180;
-      const step = miuraStep(straight, zigzag, sector, fold);
-      expect(Math.hypot(step.s, step.v)).toBeCloseTo(zigzag, 10);
-      expect(Math.hypot(step.l, step.h)).toBeCloseTo(straight, 10);
-      // The sector angle between the two edges never changes.
-      expect((step.v * step.l) / (zigzag * straight)).toBeCloseTo(
-        Math.cos(sector),
-        10,
-      );
-    },
-  );
-
-  it("gives four facet orientations that always face the viewer", () => {
-    const step = miuraStep(1, 1, 1.1, 0.8);
-    const normals = [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-    ].map(([column, row]) => miuraFacetNormal(step, column!, row!));
-    const keys = new Set(
-      normals.map((n) => `${n.x.toFixed(4)},${n.y.toFixed(4)}`),
-    );
-    expect(keys.size).toBe(4);
-    for (const normal of normals) {
-      expect(normal.z).toBeGreaterThan(0);
-      expect(Math.hypot(normal.x, normal.y, normal.z)).toBeCloseTo(1, 10);
-    }
+describe("folding habit geometry", () => {
+  it("splits the sheet into a flap and the rest", () => {
+    const sheet = rectangle(400, 200);
+    const line = lineThrough(100, 0, Math.PI / 4);
+    const flap = polygonArea(clipPolygon(sheet, line, -1));
+    const rest = polygonArea(clipPolygon(sheet, line, 1));
+    expect(flap + rest).toBeCloseTo(400 * 200, 3);
   });
 
-  it("is exactly flat at fold 0", () => {
-    const normal = miuraFacetNormal(miuraStep(1, 1, 1.1, 0), 1, 1);
-    expect(normal.x).toBeCloseTo(0, 12);
-    expect(normal.y).toBeCloseTo(0, 12);
-    expect(normal.z).toBeCloseTo(1, 12);
+  it("folds a point onto another along their perpendicular bisector", () => {
+    const from = { x: 40, y: 60 };
+    const to = { x: 200, y: 120 };
+    const line = bisectorFold(from, to)!;
+    expect(signedDistance(line, from.x, from.y)).toBeLessThan(0);
+    const landed = applyTransform(foldTransform(line, Math.PI), from);
+    expect(landed.x).toBeCloseTo(to.x, 6);
+    expect(landed.y).toBeCloseTo(to.y, 6);
+  });
+
+  it("moves a flap rigidly when it is folded flat", () => {
+    const line = lineThrough(120, 0, (3 * Math.PI) / 8);
+    const transform = foldTransform(line, Math.PI);
+    const a = { x: 10, y: 30 };
+    const b = { x: 90, y: 5 };
+    const fa = applyTransform(transform, a);
+    const fb = applyTransform(transform, b);
+    expect(Math.hypot(fb.x - fa.x, fb.y - fa.y)).toBeCloseTo(Math.hypot(b.x - a.x, b.y - a.y), 6);
+  });
+
+  it("leaves the hinge in place at every angle", () => {
+    const line = lineThrough(300, 100, Math.PI / 8);
+    for (const angle of [0.3, 1.2, 2.5, Math.PI]) {
+      const hinge = applyTransform(foldTransform(line, angle), { x: line.px, y: line.py });
+      expect(hinge.x).toBeCloseTo(line.px, 6);
+      expect(hinge.y).toBeCloseTo(line.py, 6);
+    }
   });
 });
 
-describe("folding habit shading", () => {
-  it("draws flat paper exactly in the paper colour", () => {
-    const config = foldingHabitPreset.createConfig();
-    const palette = createHabitPalette(
-      config.modules.require(foldingHabitConfigKey).palette,
-    );
-    const color = shadeFacet(palette, { x: 0, y: 0, z: 1 }, 0);
-    expect(color.r).toBeCloseTo(palette.paper.r, 6);
-    expect(color.g).toBeCloseTo(palette.paper.g, 6);
-    expect(color.b).toBeCloseTo(palette.paper.b, 6);
+describe("folding habit folds", () => {
+  it("folds along origami angles with a small flap", () => {
+    const sheet = createSheet();
+    const step = (sheet.habit.folds.angleStepDegrees * Math.PI) / 180;
+    for (let index = 0; index < 40; index += 1) {
+      const line = planFold(sheet.runtime, sheet.habit);
+      expect(line).not.toBeNull();
+      const steps = stepsOf(lineAngle(line!), step);
+      expect(Math.abs(steps - Math.round(steps))).toBeLessThan(1e-6);
+      const fraction = flapFraction(sheet.runtime, line!);
+      expect(fraction).toBeGreaterThanOrEqual(sheet.habit.folds.minimumFlap - 1e-9);
+      expect(fraction).toBeLessThanOrEqual(sheet.habit.folds.maximumFlap + 1e-9);
+      // Grow a crease pattern so later plans meet crease landmarks too.
+      if (index % 3 === 0) leaveCrease(sheet.runtime, sheet.habit, line!);
+    }
   });
 
-  it("keeps an unfolded facet flat despite the per-facet lean", () => {
-    const { config, runtime } = createSheet();
-    const miura = config.modules.require(foldingHabitConfigKey).miura;
-    const sample: FacetSample = {
-      fold: 0,
-      excitation: 0,
-      memory: 0,
-      normal: { x: 0, y: 0, z: 1 },
-    };
-    sampleFacet(runtime, miura, 5, 4, sample);
-    expect(sample.normal.z).toBeCloseTo(1, 12);
+  it("lifts its first flap soon, holds it, and lays it down as a crease", () => {
+    const sheet = createSheet();
+    let lifted = 0;
+    advance(sheet, 30, () => {
+      lifted = Math.max(lifted, sheet.runtime.fold?.angle ?? 0);
+    });
+    expect(lifted).toBeGreaterThan(2.9);
+    expect(sheet.runtime.creases.length).toBeGreaterThanOrEqual(1);
+    expect(sheet.runtime.spontaneousFolds).toBeGreaterThanOrEqual(1);
+  });
+
+  it("follows a lift, hold and release curve", () => {
+    const fold = { time: 0, lift: 2, hold: 3, release: 2, maximumAngle: 3 };
+    expect(foldAngle(fold)).toBe(0);
+    expect(foldAngle({ ...fold, time: 3.5 })).toBe(3);
+    expect(foldAngle({ ...fold, time: 7 })).toBeCloseTo(0, 6);
+  });
+
+  it("strengthens a crease when the same line is folded again", () => {
+    const sheet = createSheet();
+    const line = lineThrough(sheet.runtime.width / 4, 0, Math.PI / 4);
+    leaveCrease(sheet.runtime, sheet.habit, line);
+    const strength = sheet.runtime.creases[0]!.strength;
+    leaveCrease(sheet.runtime, sheet.habit, { ...line, px: line.px + 0.5 });
+    expect(sheet.runtime.creases).toHaveLength(1);
+    expect(sheet.runtime.creases[0]!.strength).toBeGreaterThan(strength);
+    expect(sheet.runtime.refolds).toBe(1);
+  });
+
+  it("keeps a bounded number of creases and lets old ones fade away", () => {
+    const sheet = createSheet();
+    sheet.habit.memory.maximumCreases = 5;
+    for (let index = 0; index < 12; index += 1) {
+      leaveCrease(sheet.runtime, sheet.habit, lineThrough(40 + index * 60, 0, Math.PI / 4));
+    }
+    expect(sheet.runtime.creases).toHaveLength(5);
+
+    const crease = { strength: 0.5, age: 0 };
+    expect(creaseVisibility(crease, sheet.habit)).toBeGreaterThan(0.5);
+    expect(creaseVisibility({ ...crease, age: 1e6 }, sheet.habit)).toBe(0);
+  });
+
+  it("spreads its creases around the sheet over a long time", () => {
+    const sheet = createSheet();
+    advance(sheet, 20 * 60);
+    const { width, height } = sheet.runtime;
+    const quadrants = new Set<number>();
+    for (const crease of sheet.runtime.creases) {
+      const segment = segmentInRectangle(crease.line, width, height);
+      if (!segment) continue;
+      const x = (segment[0].x + segment[1].x) / 2;
+      const y = (segment[0].y + segment[1].y) / 2;
+      quadrants.add((x < width / 2 ? 0 : 1) + (y < height / 2 ? 0 : 2));
+    }
+    expect(sheet.runtime.creases.length).toBeGreaterThan(8);
+    expect(quadrants.size).toBeGreaterThanOrEqual(3);
   });
 });
 
-describe("folding habit medium", () => {
-  it("stays still before its first fold, apart from its old creases settling", () => {
-    const sheet = createSheet();
-    sheet.runtime.nextEventAt = 1e9;
-    const habit = sheet.config.modules.require(foldingHabitConfigKey);
-    advance(sheet, 5);
-    expect(maximum(sheet.runtime.excitation)).toBe(0);
-    expect(maximum(sheet.runtime.fold)).toBeLessThanOrEqual(
-      (habit.miura.restingFoldDegrees * Math.PI) / 180 + 1e-6,
-    );
-  });
-
-  it("starts with a few creases already made", () => {
-    const { runtime } = createSheet();
-    expect(maximum(runtime.memory)).toBeGreaterThan(0.4);
-    let creased = 0;
-    for (const value of runtime.memory) if (value > 0.2) creased += 1;
-    // Paths, not a wash: a small part of the sheet.
-    expect(creased / runtime.memory.length).toBeGreaterThan(0.02);
-    expect(creased / runtime.memory.length).toBeLessThan(0.3);
-  });
-
-  it("pulls the paper inward where it folds, as rigid Miura-ori does", () => {
-    const sheet = createSheet();
-    const { runtime, state } = sheet;
-    runtime.nextEventAt = 1e9;
+describe("folding habit pointer", () => {
+  function drag(
+    sheet: ReturnType<typeof createSheet>,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ) {
+    const pointer = sheet.state.pointer;
+    pointer.isInside = true;
+    pointer.position.x = from.x;
+    pointer.position.y = from.y;
+    pointer.isDown = true;
+    advance(sheet, 0.1);
+    pointer.position.x = to.x;
+    pointer.position.y = to.y;
+    advance(sheet, 0.1);
+    pointer.isDown = false;
     advance(sheet, 1 / 60);
-    const row = Math.floor(runtime.rows / 2);
-    const width = () =>
-      state.topology.nodes[row * runtime.columns + runtime.columns - 1]!.position.x -
-      state.topology.nodes[row * runtime.columns]!.position.x;
-    const flat = width();
-    stimulate(runtime, Math.floor(runtime.columns / 2), row, 4, 2, 1);
-    advance(sheet, 3);
-    expect(width()).toBeLessThan(flat - runtime.columnWidth * 0.3);
-    for (const node of state.topology.nodes) {
-      expect(Number.isFinite(node.position.x)).toBe(true);
-      expect(Number.isFinite(node.position.y)).toBe(true);
-    }
+  }
+
+  it("folds the sheet where a press is dragged", () => {
+    const sheet = createSheet();
+    drag(sheet, { x: 60, y: 60 }, { x: 220, y: 150 });
+    expect(sheet.runtime.pointerFolds).toBe(1);
+    expect(sheet.runtime.fold?.byPointer).toBe(true);
   });
 
-  it("moves its light slowly across a low arc", () => {
+  it("queues a drawn fold while another fold is open", () => {
     const sheet = createSheet();
-    sheet.runtime.nextEventAt = 1e9;
-    advance(sheet, 1 / 60);
-    const before = { ...sheet.runtime.light };
-    advance(sheet, 10);
-    const after = sheet.runtime.light;
-    expect(Math.hypot(after.x, after.y, after.z)).toBeCloseTo(1, 6);
-    expect(after.z).toBeLessThan(0.7);
-    expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(0.05);
-  });
-
-  it("carries a pinched fold across the sheet, then lets it die out", () => {
-    const sheet = createSheet();
-    const { runtime } = sheet;
-    runtime.nextEventAt = 1e9;
-    const centerI = Math.floor(runtime.columns / 2);
-    const centerJ = Math.floor(runtime.rows / 2);
-    expect(stimulate(runtime, centerI, centerJ, 3.2, 1.6, 1)).toBe(true);
-
-    const reached = new Set<number>();
-    let peak = 0;
-    advance(sheet, 40, () => {
-      peak = Math.max(peak, runtime.activeFraction);
-      for (let index = 0; index < runtime.excitation.length; index += 1) {
-        if (runtime.excitation[index]! > 0.3) reached.add(index);
-      }
-    });
-
-    // It travels well beyond the pinch...
-    expect(reached.size).toBeGreaterThan(40);
-    // ...but never takes over the screen...
-    expect(peak).toBeLessThan(0.2);
-    // ...and is over within the window, leaving a crease behind.
-    expect(runtime.activeFraction).toBe(0);
-    expect(maximum(runtime.memory)).toBeGreaterThan(0.02);
-    for (const node of sheet.state.topology.nodes) {
-      expect(Number.isFinite(node.position.z)).toBe(true);
-    }
-  });
-
-  it("will not fold the same paper again while it recovers", () => {
-    const sheet = createSheet();
-    const { runtime } = sheet;
-    runtime.nextEventAt = 1e9;
-    // On fresh paper: an old crease keeps a fold going longer.
-    runtime.memory.fill(0);
-    const i = Math.floor(runtime.columns / 2);
-    const j = Math.floor(runtime.rows / 2);
-    stimulate(runtime, i, j, 3, 2, 1);
-    // The fold holds for several seconds, then the paper opens again; while
-    // it recovers, pressing the same spot does nothing.
-    const center = j * runtime.columns + i;
-    let waited = 0;
-    while (runtime.excitation[center]! > 0.05 && waited < 60) {
-      advance(sheet, 0.5);
-      waited += 0.5;
-    }
-    expect(runtime.excitation[center]!).toBeLessThan(0.05);
-    expect(stimulate(runtime, i, j, 1.5, 1, 1)).toBe(false);
-    advance(sheet, 40);
-    expect(stimulate(runtime, i, j, 1.5, 1, 1)).toBe(true);
-  });
-
-  it("keeps the self-driven sheet quiet most of the time", () => {
-    const sheet = createSheet();
-    let activeSum = 0;
-    let peak = 0;
-    let steps = 0;
-    advance(sheet, 240, () => {
-      activeSum += sheet.runtime.activeFraction;
-      peak = Math.max(peak, sheet.runtime.activeFraction);
-      steps += 1;
-    });
-    expect(sheet.runtime.spontaneousEvents).toBeGreaterThan(4);
-    expect(activeSum / steps).toBeLessThan(0.08);
-    expect(peak).toBeLessThan(0.2);
-  });
-
-  it("starts folds from a press and a drag, and only leaves a mark on hover", () => {
-    const sheet = createSheet();
-    const { state, runtime } = sheet;
-    runtime.nextEventAt = 1e9;
-    state.pointer.isInside = true;
-    state.pointer.influence = 1;
-    state.pointer.position.x = viewport.width * 0.4;
-    state.pointer.position.y = viewport.height * 0.5;
-
-    advance(sheet, 1);
-    expect(runtime.pointerEvents).toBe(0);
-    expect(maximum(runtime.excitation)).toBe(0);
-    expect(maximum(runtime.touch)).toBeGreaterThan(0);
-
-    state.pointer.isDown = true;
-    advance(sheet, 1 / 60);
-    expect(runtime.pointerEvents).toBe(1);
-    // Holding still adds nothing.
-    advance(sheet, 1);
-    expect(runtime.pointerEvents).toBe(1);
-    // Dragging draws.
-    state.pointer.position.x += runtime.columnWidth * 6;
-    advance(sheet, 1 / 60);
-    expect(runtime.pointerEvents).toBe(2);
+    advance(sheet, 2);
+    expect(sheet.runtime.fold).not.toBeNull();
+    drag(sheet, { x: 60, y: 60 }, { x: 220, y: 150 });
+    expect(sheet.runtime.pendingFold).not.toBeNull();
+    advance(sheet, 15);
+    expect(sheet.runtime.pointerFolds).toBe(1);
   });
 
   it("ignores the pointer when interaction is off", () => {
     const sheet = createSheet();
-    const { state, runtime, config } = sheet;
-    runtime.nextEventAt = 1e9;
-    config.fields.pointer.enabled = false;
-    state.pointer.isInside = true;
-    state.pointer.isDown = true;
-    state.pointer.influence = 1;
-    state.pointer.position.x = viewport.width * 0.5;
-    state.pointer.position.y = viewport.height * 0.5;
-    advance(sheet, 1);
-    expect(runtime.pointerEvents).toBe(0);
-    expect(maximum(runtime.touch)).toBe(0);
+    sheet.config.fields.pointer.enabled = false;
+    drag(sheet, { x: 60, y: 60 }, { x: 220, y: 150 });
+    expect(sheet.runtime.pointerFolds).toBe(0);
+    expect(sheet.runtime.pendingFold).toBeNull();
+  });
+});
+
+describe("folding habit sheet", () => {
+  it("starts a fresh sheet the size of the viewport", () => {
+    const small = createSheet();
+    const large = createSheet({ width: 1920, height: 1080, devicePixelRatio: 1 });
+    expect(small.runtime.width).toBe(960);
+    expect(large.runtime.width).toBe(1920);
+    expect(large.runtime.height).toBe(1080);
+    expect(large.runtime.creases).toHaveLength(0);
+    expect(large.state.topology.nodes).toHaveLength(4);
   });
 
-  it("rebuilds runtime arrays that match the new grid", () => {
-    const config = foldingHabitPreset.createConfig();
-    const engine = createEngine(foldingHabitPreset, config, renderer, viewport);
-    const before = getFoldingHabitRuntime(engine.getState())!;
-    engine.resize({ width: 1280, height: 720, devicePixelRatio: 1 });
-    const after = getFoldingHabitRuntime(engine.getState())!;
-    expect(after).not.toBe(before);
-    expect(after.fold).toHaveLength(engine.getState().topology.nodes.length);
-    engine.dispose();
+  it("recognises the same crease within its tolerances only", () => {
+    const line = lineThrough(100, 0, Math.PI / 4);
+    expect(sameLine(line, { ...line, px: line.px + 1 }, 0.02, 3)).toBe(true);
+    expect(sameLine(line, lineThrough(100, 0, (3 * Math.PI) / 8), 0.02, 3)).toBe(false);
   });
 });
 
 describe("folding habit property bindings", () => {
-  function context(): PropertyBindingContext & {
-    rebuilds: number;
-    refreshes: number;
-  } {
+  function context(): PropertyBindingContext & { rebuilds: number; refreshes: number } {
     const value = {
       rebuilds: 0,
       refreshes: 0,
@@ -319,7 +252,7 @@ describe("folding habit property bindings", () => {
     return value;
   }
 
-  it("maps the shared controls onto the medium", () => {
+  it("maps the shared controls onto the sheet", () => {
     const config = foldingHabitPreset.createConfig();
     const habit = config.modules.require(foldingHabitConfigKey);
     const bindings = foldingHabitPreset.createPropertyBindings(config);
@@ -330,20 +263,14 @@ describe("folding habit property bindings", () => {
     };
     const ctx = context();
 
-    const nodeCount = config.topology.nodeCount;
-    find("nodeCount").apply(200, ctx);
-    expect(config.topology.nodeCount).toBe(nodeCount * 2);
-    expect(ctx.rebuilds).toBe(1);
-
-    const memoryGain = habit.medium.memoryGain;
-    find("memoryStrength").apply(0, ctx);
-    expect(habit.medium.memoryGain).toBe(0);
-    expect(config.memory.enabled).toBe(false);
+    const lifetime = habit.memory.lifetimeSeconds;
     find("memoryStrength").apply(150, ctx);
-    expect(habit.medium.memoryGain).toBeCloseTo(memoryGain * 1.5);
+    expect(habit.memory.lifetimeSeconds).toBeCloseTo(lifetime * 1.5);
+    find("memoryStrength").apply(0, ctx);
+    expect(config.memory.enabled).toBe(false);
 
     find("motionSpeed").apply(50, ctx);
-    expect(habit.medium.timeScale).toBeCloseTo(0.5);
+    expect(habit.folds.timeScale).toBeCloseTo(0.5);
 
     find("mouseInteraction").apply(false, ctx);
     expect(config.fields.pointer.enabled).toBe(false);

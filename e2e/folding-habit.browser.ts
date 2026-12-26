@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 interface HabitSnapshot {
   presetId?: string;
   frame: number;
-  webgl: boolean;
+  canvas2d: boolean;
   maximumHeight: number;
   finite: boolean;
 }
@@ -35,14 +35,14 @@ async function readSnapshot(page: Page): Promise<HabitSnapshot> {
       presetId: debugWindow.__presetId,
       frame: state?.time.frame ?? 0,
       // getContext returns the existing context of the same kind, or null.
-      webgl: Boolean(canvas?.getContext("webgl")),
+      canvas2d: Boolean(canvas?.getContext("2d")),
       maximumHeight,
       finite,
     };
   });
 }
 
-test("Folding Habit renders with WebGL and folds where the pointer draws", async ({
+test("Folding Habit draws its sheet and folds where the pointer draws", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -59,7 +59,7 @@ test("Folding Habit renders with WebGL and folds where the pointer draws", async
   });
 
   const initial = await readSnapshot(page);
-  expect(initial.webgl).toBe(true);
+  expect(initial.canvas2d).toBe(true);
   expect(initial.finite).toBe(true);
 
   // Draw a fold across the middle of the sheet.
@@ -73,7 +73,8 @@ test("Folding Habit renders with WebGL and folds where the pointer draws", async
 
   await expect
     .poll(async () => (await readSnapshot(page)).maximumHeight, {
-      timeout: 10_000,
+      // A fold already open finishes before the drawn one starts.
+      timeout: 20_000,
     })
     .toBeGreaterThan(1);
 

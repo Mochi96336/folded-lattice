@@ -89,11 +89,11 @@ function presetColorReferences(
   } else if (presetId === "folding-habit") {
     const palette = config.modules.require(foldingHabitConfigKey).palette;
     references.push(
-      colorReference(palette, "paper"),
-      colorReference(palette, "paperLit"),
-      colorReference(palette, "paperShadow"),
-      colorReference(palette, "crease"),
-      colorReference(palette, "foldFront"),
+      colorReference(palette, "front"),
+      colorReference(palette, "back"),
+      colorReference(palette, "under"),
+      colorReference(palette, "creaseLight"),
+      colorReference(palette, "creaseShadow"),
     );
   }
 

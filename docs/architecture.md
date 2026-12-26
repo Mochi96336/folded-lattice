@@ -39,7 +39,7 @@ platform adapter → property bindings
 - `features/membrane/config.ts`：pulse、wave 與 legacy memory 設定
 - `features/crease/config.ts`：crease 與 crease life 設定
 - `features/tideArchive/config.ts`：contour 設定
-- `features/foldingHabit/config.ts`：Miura 幾何、fold medium 與 palette 設定
+- `features/foldingHabit/config.ts`：摺法規則、摺痕記憶與 palette 設定
 - `features/wanderingInk/config.ts`：creature 設定
 
 ### State
@@ -147,7 +147,7 @@ Contour renderer 是 Tide Archive 專屬的 renderer，讀取 Tide Archive conto
 | Crumpled Paper | crease topology | WebGL paper，Canvas fallback | crease、crease life |
 | Wandering Ink | Delaunay | Canvas ink | creature、ink wick |
 | Tide Archive | crease topology | Canvas contours | crease、contour archive |
-| Folding Habit | Miura grid | WebGL facets，Canvas fallback | fold medium、crease memory |
+| Folding Habit | 單張紙（4 個角） | Canvas 2D 摺角與摺痕 | fold planner、crease memory |
 
 ### ResourceStore
 
@@ -177,16 +177,15 @@ Folding Habit 全部位於 `src/features/foldingHabit/`，只依賴 core contrac
 
 ```text
 src/features/foldingHabit/
-  config.ts              Miura、medium 與 palette 設定
-  state.ts               FoldingHabitRuntime（逐頂點陣列）與 resource key
-  miura.ts               剛性三浦摺運動學、facet normal、Miura grid topology builder
-  foldMedium.ts          Barkley fold medium、crease memory、pointer 與自發事件
-  habitShading.ts        Canvas 與 shader 共用的光影規則
-  webglHabitRenderer.ts  WebGL renderer
-  canvasHabitRenderer.ts Canvas fallback
+  config.ts         摺法規則、摺痕記憶與 palette 設定
+  state.ts          FoldingHabitRuntime（摺痕、正在進行的摺、指標狀態）與 resource key
+  geometry.ts       摺線、多邊形裁切、垂直平分線與摺疊仿射變換
+  sheet.ts          單張紙的 topology builder（4 個角、2 個三角形）與 runtime 建立
+  foldSystem.ts     規劃下一道摺、摺起／停留／攤開、留下摺痕、指標拖曳
+  sheetRenderer.ts  Canvas 2D renderer：紙面、摺痕、翻起的紙角與陰影
 ```
 
-它不使用 spring／integration systems：`foldMediumSystem` 以運動學方式直接決定每個頂點的摺角，再從畫面中央向外累加每一格的剛性 Miura 步長（可用 `contraction` 調整比例），把摺後位置寫回共享 nodes；renderer 直接使用這些位置，所以摺起的區域會真的把周圍的紙拉近。`miuraTopologyBuilder` 仍回傳標準 `TopologyState`（每個平行四邊形分成兩個三角形），並以 `initializeResources` 建立與 grid 對齊的 runtime。WebGL renderer 每 frame 上傳摺後頂點位置與一張 columns × rows 的 RGBA 資料貼圖（摺角、記憶、激發），由 shader 依剛性 facet normal 打光；位置、資料與光線量化後都沒有變化時直接略過繪製。WebGL fallback policy 仍由 preset 的 `createRenderer()` 負責。
+它不使用 spring／integration systems。`foldSystem` 每隔一段時間規劃一道摺：摺線角度是 22.5° 的倍數，並通過紙已經「知道」的點（邊長的 1/2、1/4、1/8，或既有摺痕的端點與交點），翻起的部分只占紙面 1.2–5%，且不能是細長條。摺完後摺線成為一條摺痕；同一條線再摺一次會加深它。renderer 把摺痕和摺痕之間的面快取在一張離屏 canvas 上，只在摺痕改變或每 2 秒淡出時重畫；翻起的紙角用一個仿射變換 `p − n·d·(1 − cos φ)` 直接畫出（φ = π 時就是鏡射），沒有摺、也沒有剛落下的摺痕時完全不重繪。共享 nodes 只保留紙的四個角，摺起時第一個角的 z 會被抬高，讓讀取共享 mesh 的程式知道紙正在摺。
 
 ### Property bindings
 
