@@ -76,8 +76,8 @@ function validateManifest(packageManifest, properties) {
   if (!Number.isInteger(packageManifest.version) || packageManifest.version < 1) {
     throw new Error("Lively package manifest version must be a positive integer.");
   }
-  if (!Array.isArray(packageManifest.packages) || packageManifest.packages.length !== 4) {
-    throw new Error("Exactly four Lively package definitions are required.");
+  if (!Array.isArray(packageManifest.packages) || packageManifest.packages.length !== 5) {
+    throw new Error("Exactly five Lively package definitions are required.");
   }
 
   const slugs = new Set();
