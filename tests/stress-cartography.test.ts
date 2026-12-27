@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { PropertyBindingContext } from "../src/core/propertyBindings";
 import { createEmptySimulationState } from "../src/core/state";
-import { stressCartographyConfigKey } from "../src/features/stressCartography/config";
+import { stressCartographyConfigKey, type StressCartographyConfig } from "../src/features/stressCartography/config";
 import {
   anchorPosition,
+  liftStart,
   loadStrength,
   loadSystem,
+  longTermGain,
   planLoad,
   routeForce,
   startLoad,
   stressField,
+  traceLevel,
 } from "../src/features/stressCartography/loadSystem";
 import { placeAnchors } from "../src/features/stressCartography/lattice";
 import {
@@ -20,8 +23,9 @@ import { stressCartographyPreset } from "../src/presets/stressCartography";
 
 const viewport = { width: 960, height: 540, devicePixelRatio: 1 };
 
-function createLattice(size = viewport) {
+function createLattice(size = viewport, tweak?: (cartography: StressCartographyConfig) => void) {
   const config = stressCartographyPreset.createConfig();
+  if (tweak) tweak(config.modules.require(stressCartographyConfigKey));
   const state = createEmptySimulationState(size);
   const built = stressCartographyPreset.topologyBuilder.build(size, config);
   state.topology = built.topology;
@@ -124,6 +128,7 @@ describe("stress force paths", () => {
     const target = anchorPosition(runtime, cartography, 0);
     const x = viewport.width - target.x;
     const y = viewport.height - target.y;
+    runtime.memory.fill(0);
     const load = startLoad(state.topology, runtime, cartography, x, y, 0, false);
     const first = Array.from(runtime.flux);
     // Stiffen every edge the first load used, then route the same load again.
@@ -138,7 +143,9 @@ describe("stress force paths", () => {
       used += 1;
       if (first[index]! > 0) shared += 1;
     });
-    expect(shared / used).toBeGreaterThan(0.8);
+    // Near the load each path still sets off on its own heading, so a share
+    // of the edges is always new; past that the force keeps to old roads.
+    expect(shared / used).toBeGreaterThan(0.65);
   });
 });
 
@@ -245,22 +252,34 @@ describe("stress lattice", () => {
 });
 
 describe("stress composition", () => {
-  it("gives the anchors falling importance and puts the main hotspot across from the main anchor", () => {
+  it("keeps the anchors close in importance and scatters loads over the whole screen", () => {
     const lattice = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 });
+    const { anchors, hotspots } = lattice.runtime;
+    expect(hotspots).toHaveLength(0);
+    for (const anchor of anchors) expect(anchor.weight).toBeGreaterThanOrEqual(0.6);
+    const quadrants = new Set<number>();
+    for (let index = 0; index < 200; index += 1) {
+      lattice.runtime.loads = index + 1;
+      const plan = planLoad(lattice.runtime, lattice.cartography);
+      quadrants.add((plan.x < 800 ? 0 : 1) + (plan.y < 450 ? 0 : 2));
+    }
+    expect(quadrants.size).toBe(4);
+  });
+
+  it("can still gather loads around hotspots and favour a main anchor", () => {
+    const lattice = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 }, (cartography) => {
+      cartography.loads.hotspots = 3;
+      cartography.anchors.importanceFalloff = 0.55;
+    });
     const { anchors, hotspots } = lattice.runtime;
     expect(anchors[0]!.weight).toBe(1);
     for (let index = 1; index < anchors.length; index += 1) {
       expect(anchors[index]!.weight).toBeLessThan(anchors[index - 1]!.weight);
     }
-    expect(hotspots).toHaveLength(lattice.cartography.loads.hotspots);
-    const main = anchors[0]!;
-    // Across the centre from each other.
-    expect((main.homeX - 800) * (hotspots[0]!.x - 800)).toBeLessThan(0);
-  });
-
-  it("sends most loads to the more important anchors", () => {
-    const lattice = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 });
-    const counts = new Array(lattice.runtime.anchors.length).fill(0);
+    expect(hotspots).toHaveLength(3);
+    // The main hotspot sits across the centre from the main anchor.
+    expect((anchors[0]!.homeX - 800) * (hotspots[0]!.x - 800)).toBeLessThan(0);
+    const counts = new Array(anchors.length).fill(0);
     for (let index = 0; index < 300; index += 1) {
       lattice.runtime.loads = index + 1;
       counts[planLoad(lattice.runtime, lattice.cartography).anchor] += 1;
@@ -268,7 +287,7 @@ describe("stress composition", () => {
     expect(counts[0]).toBeGreaterThan(counts[counts.length - 1]);
   });
 
-  it("opens with a load from the main hotspot to the main anchor", () => {
+  it("opens with a load to the main anchor", () => {
     const lattice = createLattice();
     const plan = planLoad(lattice.runtime, lattice.cartography);
     expect(plan.anchor).toBe(0);
@@ -282,6 +301,42 @@ describe("stress composition", () => {
     const distinct = new Set(runtime.paths.map((path) => path.edges.join(","))).size;
     expect(distinct).toBeGreaterThanOrEqual(Math.min(4, runtime.paths.length));
     expect(Math.max(...runtime.flux)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("stress memory selection", () => {
+  it("keeps the chosen paths whole and little of the rest unless the road is familiar", () => {
+    expect(longTermGain(1, 0, false)).toBe(0);
+    expect(longTermGain(6, 0, false)).toBe(0);
+    expect(longTermGain(1, 0, true)).toBeGreaterThan(0);
+    expect(longTermGain(6, 0, true)).toBeGreaterThan(longTermGain(1, 0, true));
+    expect(longTermGain(3, 1, false)).toBeGreaterThan(0);
+    expect(longTermGain(3, 1, false)).toBeLessThan(longTermGain(3, 0, true));
+    expect(traceLevel(1)).toBeGreaterThan(0);
+  });
+
+  it("leaves a trace on every path that fades in seconds, and keeps only part as long-term memory", () => {
+    const lattice = createLattice({ width: 1440, height: 900, devicePixelRatio: 1 });
+    const { runtime, state, cartography } = lattice;
+    runtime.memory.fill(0);
+    runtime.trace.fill(0);
+    const target = anchorPosition(runtime, cartography, 0);
+    startLoad(state.topology, runtime, cartography, 1440 - target.x, 900 - target.y, 0, false);
+    const used = Array.from(runtime.flux, (paths, edge) => (paths > 0 ? edge : -1)).filter((edge) => edge >= 0);
+    const load = runtime.load!;
+    advance(lattice, liftStart(load) + load.fall + 0.5);
+    expect(runtime.load).toBeNull();
+    const traced = used.filter((edge) => runtime.trace[edge]! > 0.1).length;
+    const kept = used.filter((edge) => runtime.memory[edge]! > 0.01).length;
+    expect(traced).toBeGreaterThan(used.length * 0.8);
+    expect(kept).toBeLessThan(used.length * 0.75);
+    // What it keeps runs from the load all the way to the anchor.
+    const keptPath = runtime.paths.find((path) => path.edges.every((edge) => runtime.memory[edge]! > 0.01));
+    expect(keptPath).toBeDefined();
+    const before = sum(runtime.trace);
+    runtime.nextLoadAt = Infinity;
+    advance(lattice, cartography.memory.traceHalfLifeSeconds * 4);
+    expect(sum(runtime.trace)).toBeLessThan(before * 0.15);
   });
 });
 

@@ -4,9 +4,10 @@ import { createModuleConfigKey } from "../../core/moduleConfig";
  * Stress Cartography: a dark lattice holds a few anchors. Now and then a
  * load presses on it somewhere, and the force runs through the lattice to
  * one anchor along a fan of paths that gather into trunks, like the force
- * lines in a loaded beam. Paths that carry force get stiffer and are taken
- * again (as bone grows where it is loaded), so the lattice slowly draws a
- * map of the loads it has carried.
+ * lines in a loaded beam. The whole fan leaves only a short trace; one or
+ * two of its paths get stiffer and are taken again (as bone grows where it
+ * is loaded), so the lattice slowly draws a sparse map of the loads it has
+ * carried.
  */
 export interface StressLoadConfig {
   /** Mean seconds between loads the lattice gets by itself. */
@@ -48,10 +49,14 @@ export interface StressAnchorConfig {
 }
 
 export interface StressMemoryConfig {
-  /** Seconds for a carried path to lose half its stiffness. */
+  /** Seconds for a carried path to lose half its long-term stiffness. */
   halfLifeSeconds: number;
-  /** How quickly carrying force stiffens a path. */
+  /** How quickly carrying force stiffens a path for the long term. */
   gain: number;
+  /** Seconds for the short-term trace of a load to fade by half. */
+  traceHalfLifeSeconds: number;
+  /** How bright the short-term trace is next to long-term memory, 0-1. */
+  traceOpacity: number;
   /** Loads the lattice is given before it is shown, so it opens with a faint history. */
   prewarmLoads: number;
 }

@@ -101,10 +101,13 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
     }
 
     // Paths that have carried force, cool and stiffer the more they carried.
+    // A load's short-term trace shows its whole structure faintly for a
+    // while; what stays is the long-term memory of trunks and familiar roads.
     const buckets: number[][] = Array.from({ length: BUCKETS }, () => []);
-    const { memory } = runtime;
+    const { memory, trace } = runtime;
+    const traceOpacity = cartography.memory.traceOpacity;
     for (let index = 0; index < memory.length; index += 1) {
-      const value = memory[index]!;
+      const value = Math.max(memory[index]!, traceOpacity * trace[index]!);
       if (value < 0.015) continue;
       buckets[Math.min(BUCKETS - 1, Math.floor(value * BUCKETS))]!.push(index);
     }

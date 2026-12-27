@@ -73,8 +73,16 @@ export interface StressCartographyRuntime {
   arrive: Float32Array;
   /** Per edge, 0-1: force carried right now. */
   live: Float32Array;
-  /** Per edge, 0-1: stiffness from force carried before. */
+  /** Per edge, 0-1: long-term stiffness, kept by trunks and roads walked again. */
   memory: Float32Array;
+  /** Per edge, 0-1: short-term trace that every path leaves and soon loses. */
+  trace: Float32Array;
+  /** Per edge, 0-1: how familiar the edge was when the current load began. */
+  recall: Float32Array;
+  /** Per edge, 1 on the one or two paths of the current load the lattice keeps. */
+  keep: Uint8Array;
+  /** True while any edge still holds a short-term trace. */
+  traceActive: boolean;
   elapsed: number;
   nextLoadAt: number;
   random: () => number;

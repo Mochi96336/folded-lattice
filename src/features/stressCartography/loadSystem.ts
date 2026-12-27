@@ -12,6 +12,13 @@ import {
   type StressPath,
 } from "./state";
 
+/** A kept path stiffens at least as if this many paths had carried it. */
+const KEPT_FLOOR = 4;
+/** Chance that a load keeps a second path of its own, besides the main one. */
+const SECOND_PATH_CHANCE = 0.5;
+/** How much an already stiff road resists getting stiffer still, 0-1. */
+const SATURATION = 0.3;
+
 /** Where an anchor is now: it wanders slowly around its home. */
 export function anchorPosition(
   runtime: StressCartographyRuntime,
@@ -215,6 +222,14 @@ export function planLoad(
     return reach >= rules.minimumReachRatio && reach <= rules.maximumReachRatio;
   };
   const first = runtime.loads === 0 && runtime.pointerLoads === 0;
+  // With no hotspots, the very first load crosses the screen to the main
+  // anchor from the far side, so the opening shows one long run of force.
+  if (first && runtime.hotspots.length === 0) {
+    const target = anchorPosition(runtime, cartography, 0);
+    const x = Math.min(width * 0.94, Math.max(width * 0.06, width - target.x));
+    const y = Math.min(height * 0.92, Math.max(height * 0.08, height - target.y));
+    if (inRange(x, y, 0)) return { x, y, anchor: 0 };
+  }
   for (let attempt = 0; attempt < 80; attempt += 1) {
     let x: number;
     let y: number;
@@ -239,7 +254,57 @@ export function planLoad(
 }
 
 /**
- * Gives a new lattice the history of a few minutes of loads, without
+ * Long-term stiffness one unit of force adds to an edge. Of a load's fan of
+ * paths the lattice keeps only the one or two it picked (`kept`), whole, from
+ * the load to the anchor; the rest leave only a short-term trace, unless they
+ * walk a road it already knew.
+ */
+export function longTermGain(paths: number, familiar: number, kept: boolean): number {
+  if (paths <= 0) return 0;
+  if (kept) {
+    const carried = Math.max(paths, KEPT_FLOOR);
+    return (carried * carried) / (2 + carried);
+  }
+  return 0.35 * smoothstep(0.06, 0.35, familiar) * ((paths * paths) / (2 + paths));
+}
+
+/** Short-term trace a load leaves on an edge it uses, at full strength. */
+export function traceLevel(paths: number): number {
+  return paths > 0 ? Math.min(1, 0.5 + 0.1 * paths) : 0;
+}
+
+/**
+ * Notes how familiar each edge of the new load's paths already was, and picks
+ * the paths worth remembering: the one most shared by the others (or most
+ * familiar), and a second only if it goes its own way.
+ */
+function chooseRemembered(runtime: StressCartographyRuntime): void {
+  const { flux, memory, trace, recall, keep, paths } = runtime;
+  keep.fill(0);
+  for (let edge = 0; edge < flux.length; edge += 1) {
+    recall[edge] = flux[edge]! > 0 ? Math.min(1, memory[edge]! + trace[edge]!) : 0;
+  }
+  if (paths.length === 0) return;
+  const score = (path: StressPath) => {
+    let total = 0;
+    for (const edge of path.edges) total += flux[edge]! * (1 + 4 * memory[edge]!);
+    return total / Math.max(1, path.edges.length);
+  };
+  const ranked = paths.map((path) => ({ path, score: score(path) })).sort((a, b) => b.score - a.score);
+  const first = ranked[0]!.path;
+  for (const edge of first.edges) keep[edge] = 1;
+  for (let index = 1; index < ranked.length; index += 1) {
+    const other = ranked[index]!.path;
+    const shared = other.edges.reduce((count, edge) => count + keep[edge]!, 0);
+    if (shared < other.edges.length * 0.5) {
+      if (runtime.random() < SECOND_PATH_CHANCE) for (const edge of other.edges) keep[edge] = 1;
+      break;
+    }
+  }
+}
+
+/**
+ * Gives a new lattice the history of a few loads, without
  * drawing them, so it opens with a faint map instead of a black screen.
  */
 export function prewarmMemory(
@@ -250,7 +315,7 @@ export function prewarmMemory(
   const count = Math.max(0, Math.round(cartography.memory.prewarmLoads));
   if (count === 0 || topology.edges.length === 0) return;
   const rules = cartography.loads;
-  const { memory, flux } = runtime;
+  const { memory, flux, recall, keep } = runtime;
   const halfLife = Math.max(1, cartography.memory.halfLifeSeconds);
   for (let index = 0; index < count; index += 1) {
     const plan = planLoad(runtime, cartography);
@@ -260,7 +325,10 @@ export function prewarmMemory(
     for (let edge = 0; edge < memory.length; edge += 1) {
       const paths = flux[edge]!;
       let value = memory[edge]! * decay;
-      if (paths > 0) value = Math.min(1, value + cartography.memory.gain * carrying * ((paths * paths) / (2 + paths)));
+      if (paths > 0) {
+        const added = cartography.memory.gain * carrying * longTermGain(paths, recall[edge]!, keep[edge]! > 0);
+        value = Math.min(1, value + added * (1 - SATURATION * value));
+      }
       memory[edge] = value;
     }
   }
@@ -329,6 +397,7 @@ export function startLoad(
   runtime.load = load;
   runtime.loadSerial += 1;
   routeForce(topology, runtime, cartography, load);
+  chooseRemembered(runtime);
   load.reach = runtime.paths.reduce((longest, path) => Math.max(longest, path.length), 0);
   // The front starts quick and slows as it nears the anchor (ease-out), so
   // it takes longer than the plain speed would.
@@ -403,7 +472,7 @@ export const loadSystem: SimulationSystem = {
       startLoad(state.topology, runtime, cartography, plan.x, plan.y, plan.anchor, false);
     }
 
-    const { flux, arrive, live, memory } = runtime;
+    const { flux, arrive, live, memory, trace, recall, keep } = runtime;
     const load = runtime.load;
     let strength = 0;
     if (load) {
@@ -428,6 +497,17 @@ export const loadSystem: SimulationSystem = {
       if (runtime.pendingDecay >= 1) {
         const factor = Math.pow(0.5, runtime.pendingDecay / Math.max(1, cartography.memory.halfLifeSeconds));
         for (let index = 0; index < memory.length; index += 1) memory[index] = memory[index]! * factor;
+        if (runtime.traceActive) {
+          const fade = Math.pow(0.5, runtime.pendingDecay / Math.max(1, cartography.memory.traceHalfLifeSeconds));
+          let any = false;
+          for (let index = 0; index < trace.length; index += 1) {
+            let value = trace[index]! * fade;
+            if (value < 0.01) value = 0;
+            else any = true;
+            trace[index] = value;
+          }
+          runtime.traceActive = any;
+        }
         runtime.pendingDecay = 0;
         runtime.memoryVersion += 1;
       }
@@ -442,8 +522,13 @@ export const loadSystem: SimulationSystem = {
       0.5,
       (deltaSeconds + runtime.pendingDecay) / Math.max(1, cartography.memory.halfLifeSeconds),
     );
+    const traceFade = Math.pow(
+      0.5,
+      (deltaSeconds + runtime.pendingDecay) / Math.max(1, cartography.memory.traceHalfLifeSeconds),
+    );
     runtime.pendingDecay = 0;
     const gain = cartography.memory.gain * deltaSeconds;
+    let anyTrace = false;
     const front = runtime.load ? runtime.load.front : -1;
     let memoryChange = 0;
     let anyLive = false;
@@ -455,15 +540,26 @@ export const loadSystem: SimulationSystem = {
       if (next < 0.002) next = 0;
       live[index] = next;
       if (next > 0) anyLive = true;
+      // Every path leaves a short-term trace; only trunks and familiar roads
+      // stiffen for the long term.
       let stiffness = memory[index]! * decay;
+      let mark = trace[index]! * traceFade;
       if (target > 0) {
-        const added = gain * target * ((paths * paths) / (2 + paths));
+        // The stiffer a road already is, the less one more load adds, so
+        // the busiest roads don't all end up at full brightness.
+        const kept = keep[index]! > 0;
+        const added = gain * target * longTermGain(paths, recall[index]!, kept) * (1 - SATURATION * stiffness);
         stiffness = Math.min(1, stiffness + added);
         memoryChange += added;
+        mark = Math.max(mark, target * traceLevel(paths));
       }
+      if (mark < 0.01) mark = 0;
+      else anyTrace = true;
       memory[index] = stiffness;
+      trace[index] = mark;
     }
     runtime.liveActive = anyLive;
+    runtime.traceActive = anyTrace;
     if (memoryChange > 0.002 || runtime.elapsed % 2 < deltaSeconds) runtime.memoryVersion += 1;
   },
 };
