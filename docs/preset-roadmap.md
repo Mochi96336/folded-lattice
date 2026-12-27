@@ -8,42 +8,7 @@
 - **Crumpled Paper**：有 crease topology 與 crease life 的紙面，使用 WebGL paper 為主，Canvas 為 fallback。
 - **Wandering Ink**：一條會漫遊並刻入紙面的 ink creature，使用 Delaunay lattice 與 Canvas ink renderer。
 - **Tide Archive**：慢速潮汐穿過摺疊場，只顯示相交高度與歷史痕跡，使用 crease topology 與 Canvas contour renderer。
-
-## 規劃中：Stress Cartography
-
-### 核心概念
-
-把晶格當成一張持續累積的壓力地圖：壓力不是短暫的 blob，而是以路徑、方向與時間尺度留下可讀的 cartographic trace。
-
-### 可重用模組
-
-- Delaunay topology 與共享 node／edge／triangle state
-- pressure field、ambient drift、pointer field
-- edge/triangle memory、memory diffusion 與固定 timestep
-- generic reveal bindings、Canvas/WebGL renderer contract
-
-### 新增模組
-
-- `stressCartography` config 與 runtime resource key
-- 方向性 stress accumulation／advection system
-- 可選的 local basin 或 ridge classification system
-- 將 stress history 映射成 contour、isobar 或 vector glyph 的 renderer layer
-
-### 拓撲
-
-先使用現有 Delaunay topology。只有當方向性鄰接或多尺度區域查詢成為瓶頸時，才新增 topology metadata；不把 cartography 欄位加進共享 state。
-
-### Reveal
-
-以累積 stress、stress gradient 與最近一次脈衝的 age 控制顯影。長時間存在的 trace 應慢慢變淡，讓地圖具有可讀的歷史而不是永久塗滿畫面。
-
-### Renderer
-
-優先做可降級的 Canvas 2D layer，將 edge tint、細 contour 與少量方向標記分開繪製；若 glyph 數量或混合效果需要，再評估 WebGL pass。
-
-### 刻意避免
-
-不做即時儀表板、座標軸、文字標籤、固定色階 legend 或「科學資料視覺化」的 UI 感。它仍應是安靜的生成式桌布，而不是圖表工具。
+- **Stress Cartography**：重量壓在暗色晶格上，力沿晶格的邊從受力點流向支點、匯成主幹；走過力的路會變硬並被沿用，晶格慢慢畫出受力地圖。使用共享 Delaunay topology 與 Canvas 2D renderer。
 
 ## 規劃中：Phase Fold
 

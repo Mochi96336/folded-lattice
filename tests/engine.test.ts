@@ -16,6 +16,7 @@ describe("engine tick smoke test", () => {
     "wandering-ink",
     "breathing-membrane",
     "tide-archive",
+    "stress-cartography",
   ])("ticks without NaN for %s", (name) => {
     const preset = resolvePreset(name);
     const config = preset.createConfig();

@@ -84,6 +84,24 @@
         "quality",
         "targetFps"
       ]
+    },
+    {
+      "slug": "stress-cartography",
+      "preset": "stress-cartography",
+      "title": "Folded Lattice — Stress Cartography",
+      "description": "A load presses on a dark lattice and its force runs to an anchor along glowing paths that gather into trunks; the paths it carried stay as a slowly fading map.",
+      "tags": ["generative", "abstract", "lattice", "interactive"],
+      "properties": [
+        "brightness",
+        "temperature",
+        "tint",
+        "nodeCount",
+        "memoryStrength",
+        "motionSpeed",
+        "mouseInteraction",
+        "quality",
+        "targetFps"
+      ]
     }
   ]
 }

@@ -40,6 +40,7 @@ platform adapter → property bindings
 - `features/crease/config.ts`：crease 與 crease life 設定
 - `features/tideArchive/config.ts`：contour 設定
 - `features/wanderingInk/config.ts`：creature 設定
+- `features/stressCartography/config.ts`：load、anchor、memory 與 palette 設定
 
 ### State
 
@@ -146,6 +147,7 @@ Contour renderer 是 Tide Archive 專屬的 renderer，讀取 Tide Archive conto
 | Crumpled Paper | crease topology | WebGL paper，Canvas fallback | crease、crease life |
 | Wandering Ink | Delaunay | Canvas ink | creature、ink wick |
 | Tide Archive | crease topology | Canvas contours | crease、contour archive |
+| Stress Cartography | Delaunay | Canvas force paths | load routing、path memory |
 
 ### ResourceStore
 
@@ -170,6 +172,19 @@ renderer 由 preset 的 `createRenderer()` 建立，並實作共享的 `Renderer
 需要 WebGL fallback 的 preset 在自己的 renderer factory 內替換 canvas 並回傳新的 canvas 與 renderer。app runtime manager 只接收 `PresetRendererResult`，不保存任何作品專屬的渲染判斷。
 
 目前 `core/render` 不再讀取 Crease feature；Crumpled Paper 與 Tide Archive renderer 都位於各自的 feature 目錄。
+
+Stress Cartography 全部位於 `src/features/stressCartography/`，只依賴 core contract、math、state、types 與共享 Delaunay builder：
+
+```text
+src/features/stressCartography/
+  config.ts          load、anchor、memory 與 palette 設定
+  state.ts           StressCartographyRuntime（每條 edge 的 flux、arrive、live、trace、memory）與 resource key
+  lattice.ts         包裝共享 Delaunay builder，放置 anchors 並建立與 edges 對齊的 runtime
+  loadSystem.ts      規劃 load、把力沿晶格 edge 導向 anchor、更新 live 與 memory、指標按壓
+  stressRenderer.ts  Canvas 2D renderer：晶格、力走過的路徑地圖與正在傳導的力
+```
+
+它不使用 spring／integration systems，晶格也不移動。每次 load 出現時，`routeForce` 從 load 所在的 node 放出一束路徑：前兩步沿各自的方向散開，之後每一步選擇最順著「load 為源、anchor 為匯」偶極場的 edge；已被同一次 load 其他路徑使用的 edge 與 memory 高的 edge 會加分，所以路徑會匯成主幹，也會沿用以前走過的路。`flux` 記錄每條 edge 被幾條路徑使用，`arrive` 記錄力沿路徑到達它的距離，讓力像前緣一樣從 load 跑向 anchor。記憶分兩層：`trace` 是每條路徑都會留下的短期痕跡（半衰期約 20 秒）；`memory` 是長期記憶（半衰期約 10 分鐘），每次 load 開始時 `chooseRemembered` 只挑一條路（最常被其他路徑共用、或本來就熟悉的那條，有一半機會再加一條方向不同的），長期記憶只沿這一兩條路從受力點完整累積到 anchor，其他路徑只有走在本來就熟悉的 edge 上才會少量累積；越硬的 edge 再累積得越慢。比直線距離長 45% 以上的繞遠路徑在 routing 後就丟掉，留下的路徑存在 `runtime.paths`。路徑在受力點附近保留各自的方向、彼此稍微排斥，中段才開始合流與沿用舊路徑。renderer 把這些路徑合成一張分支圖：每段分支的 flux 相同，依 flux 決定線寬與亮度並分組描邊（同一次描邊裡重疊的線不會變亮，所以不能靠疊光）。路徑周圍的晶格邊依距離與前緣到達時間微亮。anchors 可以有重要度、loads 也可以集中在 hotspot，但預設差異很小、沒有 hotspot，loads 均勻隨機，第一次 load 從畫面另一側到主要 anchor；新的 runtime 會先以 `prewarmMemory` 模擬幾次 load（只累積 memory，不畫），所以開場就有淡淡的歷史。沒有 load 也沒有殘留 live 時，memory 與 trace 的衰退改成每秒套用一次。renderer 把 memory 與 trace（乘上 `traceOpacity`）取較大者畫成同一層。renderer 把晶格與 memory 快取在離屏 canvas，只在 memory 變化或每 2 秒淡出時重畫，沒有 load、也沒有殘留的 live 時完全不重繪。
 
 ### Property bindings
 
