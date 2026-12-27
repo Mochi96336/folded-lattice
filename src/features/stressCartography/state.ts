@@ -5,6 +5,15 @@ export interface StressAnchor {
   homeX: number;
   homeY: number;
   phase: number;
+  /** 0-1: how often loads run to it. The first anchor matters most. */
+  weight: number;
+}
+
+/** A place loads tend to land. */
+export interface StressHotspot {
+  x: number;
+  y: number;
+  weight: number;
 }
 
 /** One load pressing on the lattice, and where its force runs to. */
@@ -30,6 +39,10 @@ export interface StressLoad {
   byPointer: boolean;
   /** A pointer load holds while the press lasts. */
   held: boolean;
+  /** Load time at which a pointer press was let go, or null. */
+  releasedAt: number | null;
+  /** How hard it was pressing when let go. */
+  releaseStrength: number;
 }
 
 /** One force path of the current load, as lattice nodes from the load out. */
@@ -48,6 +61,7 @@ export interface StressCartographyRuntime {
   /** Median lattice edge length, in pixels. */
   spacing: number;
   anchors: StressAnchor[];
+  hotspots: StressHotspot[];
   load: StressLoad | null;
   /** Counts loads, so a renderer can tell a new one from the last. */
   loadSerial: number;
@@ -65,6 +79,10 @@ export interface StressCartographyRuntime {
   nextLoadAt: number;
   random: () => number;
   pointerWasDown: boolean;
+  /** True while any edge still shows force. */
+  liveActive: boolean;
+  /** Seconds of memory fading not yet applied while the lattice is idle. */
+  pendingDecay: number;
   /** Bumped whenever memory changes enough to redraw it. */
   memoryVersion: number;
   loads: number;

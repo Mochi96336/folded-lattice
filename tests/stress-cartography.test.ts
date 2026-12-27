@@ -6,6 +6,7 @@ import {
   anchorPosition,
   loadStrength,
   loadSystem,
+  planLoad,
   routeForce,
   startLoad,
   stressField,
@@ -143,7 +144,7 @@ describe("stress force paths", () => {
 
 describe("stress loads", () => {
   it("presses up, holds and lifts", () => {
-    const load = { time: 0, rise: 1, hold: 2, fall: 1, held: false } as Parameters<typeof loadStrength>[0];
+    const load = { time: 0, rise: 1, hold: 2, fall: 1, held: false, releasedAt: null, releaseStrength: 0 } as Parameters<typeof loadStrength>[0];
     expect(loadStrength(load)).toBe(0);
     expect(loadStrength({ ...load, time: 2 })).toBe(1);
     expect(loadStrength({ ...load, time: 4 })).toBeCloseTo(0, 6);
@@ -207,6 +208,17 @@ describe("stress pointer", () => {
     expect(lattice.runtime.load?.byPointer ?? false).toBe(false);
   });
 
+  it("makes a short press a light load instead of a full one", () => {
+    const lattice = createLattice();
+    press(lattice, 300, 200);
+    const load = lattice.runtime.load!;
+    const before = load.strength;
+    lattice.state.pointer.isDown = false;
+    advance(lattice, 1 / 60);
+    expect(lattice.runtime.load!.strength).toBeLessThanOrEqual(before + 0.05);
+    expect(lattice.runtime.load!.strength).toBeLessThan(0.3);
+  });
+
   it("ignores the pointer when interaction is off", () => {
     const lattice = createLattice();
     lattice.config.fields.pointer.enabled = false;
@@ -216,15 +228,60 @@ describe("stress pointer", () => {
 });
 
 describe("stress lattice", () => {
-  it("starts an empty map sized to the lattice and the viewport", () => {
+  it("opens with a faint history sized to the lattice and the viewport", () => {
     const small = createLattice();
     const large = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 });
     expect(large.runtime.width).toBe(1600);
     expect(large.runtime.memory).toHaveLength(large.state.topology.edges.length);
     // The same number of nodes spread over a bigger screen.
     expect(large.runtime.spacing).toBeGreaterThan(small.runtime.spacing);
-    expect(sum(large.runtime.memory)).toBe(0);
+    // A few minutes of loads were given before it was shown; none counted.
+    expect(sum(large.runtime.memory)).toBeGreaterThan(0);
+    expect(Math.max(...large.runtime.memory)).toBeLessThanOrEqual(1);
+    expect(large.runtime.loads).toBe(0);
+    expect(large.runtime.load).toBeNull();
     expect(large.runtime.spacing).toBeGreaterThan(5);
+  });
+});
+
+describe("stress composition", () => {
+  it("gives the anchors falling importance and puts the main hotspot across from the main anchor", () => {
+    const lattice = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 });
+    const { anchors, hotspots } = lattice.runtime;
+    expect(anchors[0]!.weight).toBe(1);
+    for (let index = 1; index < anchors.length; index += 1) {
+      expect(anchors[index]!.weight).toBeLessThan(anchors[index - 1]!.weight);
+    }
+    expect(hotspots).toHaveLength(lattice.cartography.loads.hotspots);
+    const main = anchors[0]!;
+    // Across the centre from each other.
+    expect((main.homeX - 800) * (hotspots[0]!.x - 800)).toBeLessThan(0);
+  });
+
+  it("sends most loads to the more important anchors", () => {
+    const lattice = createLattice({ width: 1600, height: 900, devicePixelRatio: 1 });
+    const counts = new Array(lattice.runtime.anchors.length).fill(0);
+    for (let index = 0; index < 300; index += 1) {
+      lattice.runtime.loads = index + 1;
+      counts[planLoad(lattice.runtime, lattice.cartography).anchor] += 1;
+    }
+    expect(counts[0]).toBeGreaterThan(counts[counts.length - 1]);
+  });
+
+  it("opens with a load from the main hotspot to the main anchor", () => {
+    const lattice = createLattice();
+    const plan = planLoad(lattice.runtime, lattice.cartography);
+    expect(plan.anchor).toBe(0);
+  });
+
+  it("lets the paths fan apart near the load before they gather", () => {
+    const lattice = createLattice({ width: 1440, height: 900, devicePixelRatio: 1 });
+    const { runtime, state, cartography } = lattice;
+    const target = anchorPosition(runtime, cartography, 0);
+    startLoad(state.topology, runtime, cartography, 1440 - target.x, 900 - target.y, 0, false);
+    const distinct = new Set(runtime.paths.map((path) => path.edges.join(","))).size;
+    expect(distinct).toBeGreaterThanOrEqual(Math.min(4, runtime.paths.length));
+    expect(Math.max(...runtime.flux)).toBeGreaterThanOrEqual(3);
   });
 });
 

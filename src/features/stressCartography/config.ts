@@ -29,11 +29,19 @@ export interface StressLoadConfig {
   /** Load-to-anchor distance, as a fraction of the screen diagonal. */
   minimumReachRatio: number;
   maximumReachRatio: number;
+  /** Places where loads tend to land, so some regions get busy and others stay quiet. */
+  hotspots: number;
+  /** How far loads scatter around a hotspot, as a fraction of the diagonal. */
+  hotspotSpreadRatio: number;
+  /** Chance that a load lands anywhere instead, now and then redrawing the map. */
+  wanderChance: number;
   timeScale: number;
 }
 
 export interface StressAnchorConfig {
   count: number;
+  /** Each anchor matters this much less than the one before it (0-1). */
+  importanceFalloff: number;
   /** How far anchors wander from home, as a fraction of the screen. */
   driftRatio: number;
   driftPeriodSeconds: number;
@@ -44,6 +52,8 @@ export interface StressMemoryConfig {
   halfLifeSeconds: number;
   /** How quickly carrying force stiffens a path. */
   gain: number;
+  /** Loads the lattice is given before it is shown, so it opens with a faint history. */
+  prewarmLoads: number;
 }
 
 export interface StressPaletteConfig {

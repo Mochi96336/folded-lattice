@@ -90,6 +90,7 @@ export function routeForce(
   const maximumSteps = Math.ceil((4 * (runtime.width + runtime.height)) / Math.max(1, spacing));
   const nodes = topology.nodes;
   const candidates: StressPath[] = [];
+  const straight = Math.max(1, Math.hypot(load.targetX - load.x, load.targetY - load.y));
 
   for (let seed = 0; seed < seeds; seed += 1) {
     const heading = base + ((seed + 0.5) / seeds - 0.5) * spread + (runtime.random() - 0.5) * 0.12;
@@ -105,11 +106,21 @@ export function routeForce(
         break;
       }
       if (x < -spacing || y < -spacing || x > runtime.width + spacing || y > runtime.height + spacing) break;
-      // The first steps leave the load in the seed's own direction, so the
-      // paths fan out; after that the field leads.
-      const [fx, fy] =
-        step < 2 ? [Math.cos(heading), Math.sin(heading)] : stressField(load, spacing, x, y);
+      // How far along toward the anchor this point is, 0 at the load.
+      const progress = clamp(1 - Math.hypot(x - load.targetX, y - load.targetY) / straight, 0, 1);
+      // Near the load each path keeps to its own heading, so the fan opens
+      // into separate branches; further on the field leads it home.
+      const [ex, ey] = stressField(load, spacing, x, y);
+      const fieldLength = Math.hypot(ex, ey) || 1;
+      const keep = 1.4 * (1 - smoothstep(0, 0.35, progress));
+      const fx = ex / fieldLength + Math.cos(heading) * keep;
+      const fy = ey / fieldLength + Math.sin(heading) * keep;
       const magnitude = Math.hypot(fx, fy) || 1;
+      // Branches join mid-way and gather into a trunk toward the anchor;
+      // old paths start to pull once the branch has left the load.
+      const joining = rules.merge * smoothstep(0.25, 0.75, progress);
+      const remembering = rules.habit * smoothstep(0.3, 0.7, progress);
+      const apart = 0.35 * (1 - smoothstep(0, 0.25, progress));
       let bestEdge = -1;
       let bestNode = -1;
       let bestScore = -Infinity;
@@ -123,11 +134,14 @@ export function routeForce(
         const alignment = (ox * fx + oy * fy) / (length * magnitude);
         // Off-axis edges are a last resort, so a path never dead-ends.
         if (alignment < -0.2) continue;
-        const preference =
-          step < 2 ? 0 : (flux[edgeIndex]! > 0 ? rules.merge : 0) + rules.habit * memory[edgeIndex]!;
+        const shared = flux[edgeIndex]! > 0;
+        const preference = (shared ? joining : 0) + remembering * memory[edgeIndex]!;
         // Preferences scale with alignment: an old path pulls only where it
-        // also leads toward the anchor.
-        const score = alignment > 0.15 ? alignment * (1 + preference) : alignment - 1;
+        // also leads toward the anchor. Near the load, branches keep apart.
+        const score =
+          alignment > 0.15
+            ? alignment * (1 + preference) - (shared ? apart : 0)
+            : alignment - 1;
         if (score > bestScore) {
           bestScore = score;
           bestEdge = edgeIndex;
@@ -149,7 +163,6 @@ export function routeForce(
 
   // Keep the paths that carry the force home without a long detour; wide
   // loops around the edge of the fan read as noise, not as force.
-  const straight = Math.hypot(load.targetX - load.x, load.targetY - load.y);
   const reached = candidates.filter((path) => path.reached).sort((a, b) => a.length - b.length);
   let kept = reached.filter((path) => path.length <= straight * 1.45);
   if (kept.length < 3) kept = reached.slice(0, Math.min(3, reached.length));
@@ -170,22 +183,94 @@ export function routeForce(
   }
 }
 
-/** Picks an anchor and a place for the next load, a fair distance from it. */
+function pickWeighted<T extends { weight: number }>(items: readonly T[], random: () => number, power = 1): number {
+  let total = 0;
+  for (const item of items) total += Math.pow(item.weight, power);
+  let pick = random() * total;
+  for (let index = 0; index < items.length; index += 1) {
+    pick -= Math.pow(items[index]!.weight, power);
+    if (pick <= 0) return index;
+  }
+  return items.length - 1;
+}
+
+/**
+ * Picks where the next load lands and which anchor takes its force. Most
+ * loads land around a few hotspots and run to the more important anchors,
+ * so the map grows busy trunks and quiet regions; now and then a load
+ * lands anywhere, which can redraw part of the map. The very first load
+ * runs from the main hotspot to the main anchor, so the opening shows what
+ * the piece is about.
+ */
 export function planLoad(
   runtime: StressCartographyRuntime,
   cartography: Readonly<StressCartographyConfig>,
 ): { x: number; y: number; anchor: number } {
-  const anchor = Math.floor(runtime.random() * runtime.anchors.length);
-  const target = anchorPosition(runtime, cartography, anchor);
-  const diagonal = Math.hypot(runtime.width, runtime.height);
-  const { minimumReachRatio, maximumReachRatio } = cartography.loads;
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    const x = runtime.width * (0.06 + 0.88 * runtime.random());
-    const y = runtime.height * (0.08 + 0.84 * runtime.random());
+  const rules = cartography.loads;
+  const { width, height } = runtime;
+  const diagonal = Math.hypot(width, height);
+  const inRange = (x: number, y: number, anchor: number) => {
+    const target = anchorPosition(runtime, cartography, anchor);
     const reach = Math.hypot(x - target.x, y - target.y) / diagonal;
-    if (reach >= minimumReachRatio && reach <= maximumReachRatio) return { x, y, anchor };
+    return reach >= rules.minimumReachRatio && reach <= rules.maximumReachRatio;
+  };
+  const first = runtime.loads === 0 && runtime.pointerLoads === 0;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    let x: number;
+    let y: number;
+    const wander = runtime.hotspots.length === 0 || (!first && runtime.random() < rules.wanderChance);
+    if (wander) {
+      x = width * (0.06 + 0.88 * runtime.random());
+      y = height * (0.08 + 0.84 * runtime.random());
+    } else {
+      const hotspot = runtime.hotspots[first ? 0 : pickWeighted(runtime.hotspots, runtime.random)]!;
+      // Scatter around the hotspot (Box-Muller), softer on the first load.
+      const radius = Math.sqrt(-2 * Math.log(Math.max(1e-6, runtime.random())));
+      const angle = runtime.random() * Math.PI * 2;
+      const spread = rules.hotspotSpreadRatio * diagonal * (first ? 0.3 : 1);
+      x = Math.min(width * 0.95, Math.max(width * 0.05, hotspot.x + Math.cos(angle) * radius * spread));
+      y = Math.min(height * 0.94, Math.max(height * 0.06, hotspot.y + Math.sin(angle) * radius * spread));
+    }
+    const anchor = first ? 0 : pickWeighted(runtime.anchors, runtime.random, wander ? 0.3 : 1);
+    if (inRange(x, y, anchor)) return { x, y, anchor };
   }
-  return { x: runtime.width - target.x, y: runtime.height - target.y, anchor };
+  const target = anchorPosition(runtime, cartography, 0);
+  return { x: width - target.x, y: height - target.y, anchor: 0 };
+}
+
+/**
+ * Gives a new lattice the history of a few minutes of loads, without
+ * drawing them, so it opens with a faint map instead of a black screen.
+ */
+export function prewarmMemory(
+  topology: TopologyState,
+  runtime: StressCartographyRuntime,
+  cartography: Readonly<StressCartographyConfig>,
+): void {
+  const count = Math.max(0, Math.round(cartography.memory.prewarmLoads));
+  if (count === 0 || topology.edges.length === 0) return;
+  const rules = cartography.loads;
+  const { memory, flux } = runtime;
+  const halfLife = Math.max(1, cartography.memory.halfLifeSeconds);
+  for (let index = 0; index < count; index += 1) {
+    const plan = planLoad(runtime, cartography);
+    startLoad(topology, runtime, cartography, plan.x, plan.y, plan.anchor, false);
+    const carrying = rules.holdSeconds + rules.fallSeconds * 0.5;
+    const decay = Math.pow(0.5, (rules.meanInterval + carrying) / halfLife);
+    for (let edge = 0; edge < memory.length; edge += 1) {
+      const paths = flux[edge]!;
+      let value = memory[edge]! * decay;
+      if (paths > 0) value = Math.min(1, value + cartography.memory.gain * carrying * ((paths * paths) / (2 + paths)));
+      memory[edge] = value;
+    }
+  }
+  runtime.load = null;
+  runtime.paths = [];
+  runtime.flux.fill(0);
+  runtime.arrive.fill(Infinity);
+  runtime.loads = 0;
+  runtime.loadSerial = 0;
+  runtime.memoryVersion += 1;
 }
 
 /** The anchor a pointer load runs to: the nearest one a fair way off. */
@@ -238,6 +323,8 @@ export function startLoad(
     travel: 1,
     byPointer,
     held: byPointer,
+    releasedAt: null,
+    releaseStrength: 0,
   };
   runtime.load = load;
   runtime.loadSerial += 1;
@@ -252,11 +339,28 @@ export function startLoad(
   return load;
 }
 
-/** 0-1 press of a load at its own time: up, hold, and away. */
+/** Load time at which a load starts to lift. */
+export function liftStart(load: Readonly<StressLoad>): number {
+  if (load.releasedAt !== null) return load.releasedAt;
+  return load.held ? Infinity : load.rise + load.hold;
+}
+
+/**
+ * 0-1 press of a load at its own time: up, hold, and away. A pointer press
+ * that is let go early lifts from however hard it was pressing then, so a
+ * short press is a light load, not a full one.
+ */
 export function loadStrength(load: Readonly<StressLoad>): number {
+  if (load.releasedAt !== null) {
+    return load.releaseStrength * (1 - smoothstep(load.releasedAt, load.releasedAt + load.fall, load.time));
+  }
   if (load.time <= load.rise) return smoothstep(0, load.rise, load.time);
   if (load.held || load.time <= load.rise + load.hold) return 1;
   return 1 - smoothstep(load.rise + load.hold, load.rise + load.hold + load.fall, load.time);
+}
+
+export function loadFinished(load: Readonly<StressLoad>): boolean {
+  return load.time >= liftStart(load) + load.fall;
 }
 
 function updatePointer(
@@ -275,9 +379,10 @@ function updatePointer(
   }
   if (!isDown && runtime.pointerWasDown && runtime.load?.byPointer) {
     const load = runtime.load;
+    // Let go: the press lifts from however hard it was pressing.
+    load.releaseStrength = loadStrength(load);
+    load.releasedAt = load.time;
     load.held = false;
-    // Let go: the press lifts from wherever it was in its hold.
-    load.time = Math.max(load.time, load.rise + load.hold);
   }
   runtime.pointerWasDown = isDown;
 }
@@ -307,7 +412,7 @@ export const loadSystem: SimulationSystem = {
       // The weight settles first; then its force sets off.
       const progress = clamp((load.time - load.rise * 0.35) / load.travel, 0, 1);
       load.front = load.reach * (1 - (1 - progress) ** 3);
-      if (!load.held && load.time >= load.rise + load.hold + load.fall) {
+      if (loadFinished(load)) {
         runtime.load = null;
         flux.fill(0);
         const mean = rules.meanInterval / Math.max(0.05, rules.timeScale);
@@ -315,19 +420,41 @@ export const loadSystem: SimulationSystem = {
       }
     }
 
+    // While nothing presses and no force is left on screen, the map only
+    // fades: do that once a second instead of every step.
+    const idle = !runtime.load && !runtime.liveActive;
+    if (idle) {
+      runtime.pendingDecay += deltaSeconds;
+      if (runtime.pendingDecay >= 1) {
+        const factor = Math.pow(0.5, runtime.pendingDecay / Math.max(1, cartography.memory.halfLifeSeconds));
+        for (let index = 0; index < memory.length; index += 1) memory[index] = memory[index]! * factor;
+        runtime.pendingDecay = 0;
+        runtime.memoryVersion += 1;
+      }
+      return;
+    }
+
     // Force reaches an edge when the front passes it; it rises fast and
     // falls away slowly, so a replaced load fades instead of vanishing.
     const rise = clamp(deltaSeconds * 10, 0, 1);
     const fall = clamp(deltaSeconds * 1.4, 0, 1);
-    const decay = Math.pow(0.5, deltaSeconds / Math.max(1, cartography.memory.halfLifeSeconds));
+    const decay = Math.pow(
+      0.5,
+      (deltaSeconds + runtime.pendingDecay) / Math.max(1, cartography.memory.halfLifeSeconds),
+    );
+    runtime.pendingDecay = 0;
     const gain = cartography.memory.gain * deltaSeconds;
     const front = runtime.load ? runtime.load.front : -1;
     let memoryChange = 0;
+    let anyLive = false;
     for (let index = 0; index < live.length; index += 1) {
       const paths = flux[index]!;
       const target = paths > 0 && arrive[index]! <= front ? strength : 0;
       const current = live[index]!;
-      live[index] = current + (target - current) * (target > current ? rise : fall);
+      let next = current + (target - current) * (target > current ? rise : fall);
+      if (next < 0.002) next = 0;
+      live[index] = next;
+      if (next > 0) anyLive = true;
       let stiffness = memory[index]! * decay;
       if (target > 0) {
         const added = gain * target * ((paths * paths) / (2 + paths));
@@ -336,6 +463,7 @@ export const loadSystem: SimulationSystem = {
       }
       memory[index] = stiffness;
     }
+    runtime.liveActive = anyLive;
     if (memoryChange > 0.002 || runtime.elapsed % 2 < deltaSeconds) runtime.memoryVersion += 1;
   },
 };

@@ -107,11 +107,12 @@ describe("topology builders", () => {
     if (name === "stress-cartography") {
       const runtime = getStressCartographyRuntime(state);
       expect(runtime).toBeDefined();
-      // One value per lattice edge; the map starts empty.
+      // One value per lattice edge; the map opens with a faint history.
       expect(runtime!.memory).toHaveLength(first.topology.edges.length);
       expect(runtime!.live).toHaveLength(first.topology.edges.length);
       expect(runtime!.anchors.length).toBeGreaterThan(0);
-      expect(Math.max(...runtime!.memory)).toBe(0);
+      expect(Math.max(...runtime!.memory)).toBeGreaterThan(0);
+      expect(runtime!.loads).toBe(0);
     }
   });
 });

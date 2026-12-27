@@ -184,7 +184,7 @@ src/features/stressCartography/
   stressRenderer.ts  Canvas 2D renderer：晶格、力走過的路徑地圖與正在傳導的力
 ```
 
-它不使用 spring／integration systems，晶格也不移動。每次 load 出現時，`routeForce` 從 load 所在的 node 放出一束路徑：前兩步沿各自的方向散開，之後每一步選擇最順著「load 為源、anchor 為匯」偶極場的 edge；已被同一次 load 其他路徑使用的 edge 與 memory 高的 edge 會加分，所以路徑會匯成主幹，也會沿用以前走過的路。`flux` 記錄每條 edge 被幾條路徑使用，`arrive` 記錄力沿路徑到達它的距離，讓力像前緣一樣從 load 跑向 anchor。memory 依 flux 非線性累積、依半衰期衰退。比直線距離長 45% 以上的繞遠路徑在 routing 後就丟掉，留下的路徑存在 `runtime.paths`；renderer 把它們平滑成曲線、以加法疊光畫出前端與穩定的光，受力期間把舊地圖壓暗。renderer 把晶格與 memory 快取在離屏 canvas，只在 memory 變化或每 2 秒淡出時重畫，沒有 load、也沒有殘留的 live 時完全不重繪。
+它不使用 spring／integration systems，晶格也不移動。每次 load 出現時，`routeForce` 從 load 所在的 node 放出一束路徑：前兩步沿各自的方向散開，之後每一步選擇最順著「load 為源、anchor 為匯」偶極場的 edge；已被同一次 load 其他路徑使用的 edge 與 memory 高的 edge 會加分，所以路徑會匯成主幹，也會沿用以前走過的路。`flux` 記錄每條 edge 被幾條路徑使用，`arrive` 記錄力沿路徑到達它的距離，讓力像前緣一樣從 load 跑向 anchor。memory 依 flux 非線性累積、依半衰期衰退。比直線距離長 45% 以上的繞遠路徑在 routing 後就丟掉，留下的路徑存在 `runtime.paths`。路徑在受力點附近保留各自的方向、彼此稍微排斥，中段才開始合流與沿用舊路徑。renderer 把這些路徑合成一張分支圖：每段分支的 flux 相同，依 flux 決定線寬與亮度並分組描邊（同一次描邊裡重疊的線不會變亮，所以不能靠疊光）。路徑周圍的晶格邊依距離與前緣到達時間微亮。anchors 有重要度，loads 多落在幾個 hotspot；新的 runtime 會先以 `prewarmMemory` 模擬幾分鐘的 load（只累積 memory，不畫），所以開場就有淡淡的歷史。沒有 load 也沒有殘留 live 時，memory 衰退改成每秒套用一次。renderer 把晶格與 memory 快取在離屏 canvas，只在 memory 變化或每 2 秒淡出時重畫，沒有 load、也沒有殘留的 live 時完全不重繪。
 
 ### Property bindings
 

@@ -3,7 +3,7 @@ import { clamp, parseColor, type Rgb } from "../../core/math";
 import type { SimulationState } from "../../core/state";
 import type { Viewport } from "../../core/types";
 import { stressCartographyConfigKey, type StressCartographyConfig } from "./config";
-import { anchorPosition } from "./loadSystem";
+import { anchorPosition, liftStart } from "./loadSystem";
 import { stressCartographyRuntimeKey, type StressCartographyRuntime } from "./state";
 
 const BUCKETS = 8;
@@ -128,29 +128,41 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
     }
   };
 
-  interface Polyline {
+  /**
+   * One stretch of the force between junctions: every edge on it carries
+   * the same number of paths, so it has one width and one brightness.
+   */
+  interface Branch {
     xs: Float32Array;
     ys: Float32Array;
-    /** Distance along the lattice path at each point. */
+    /** Distance the force has run to reach each point. */
     ds: Float32Array;
-    length: number;
+    /** Paths sharing this stretch. */
+    flux: number;
+    start: number;
+    end: number;
+  }
+  interface MaterialEdge {
+    index: number;
+    weight: number;
+    arrive: number;
   }
   interface Fading {
-    lines: Polyline[];
+    branches: Branch[];
     strength: number;
     color: Rgb;
     since: number;
   }
 
   let serial = -1;
-  let lines: Polyline[] = [];
-  let nearEdges: Array<{ index: number; weight: number }> = [];
+  let branches: Branch[] = [];
+  let material: MaterialEdge[] = [];
   let arrivedAt = Infinity;
   let lastStrength = 0;
   let lastColor: Rgb = { r: 0, g: 0, b: 0 };
   let fading: Fading[] = [];
 
-  /** Rounds the lattice's corners off a path (Chaikin), keeping its ends. */
+  /** Rounds the lattice's corners off a stretch (Chaikin), keeping its ends. */
   const smooth = (points: Array<{ x: number; y: number }>): Array<{ x: number; y: number }> => {
     let current = points;
     for (let pass = 0; pass < 2 && current.length > 2; pass += 1) {
@@ -167,13 +179,74 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
     return current;
   };
 
-  const buildLines = (state: Readonly<SimulationState>, runtime: StressCartographyRuntime): void => {
+  /**
+   * Turns the load's paths into a graph of branches. Where paths share
+   * edges they become one branch with a higher flux, drawn once, wider and
+   * brighter, so a trunk really reads as carrying more.
+   */
+  const buildBranches = (state: Readonly<SimulationState>, runtime: StressCartographyRuntime): void => {
     const load = runtime.load!;
     const { nodes, edges } = state.topology;
-    lines = runtime.paths.map((path) => {
-      const points = [{ x: load.x, y: load.y }];
-      for (const node of path.nodes) points.push(nodes[node]!.position);
-      if (path.reached) points.push({ x: load.targetX, y: load.targetY });
+    const { flux } = runtime;
+    const nodeArrive = new Map<number, number>();
+    const ends = new Set<number>();
+    const startNode = runtime.paths[0]?.nodes[0];
+    for (const path of runtime.paths) {
+      let along = 0;
+      nodeArrive.set(path.nodes[0]!, 0);
+      for (let index = 0; index < path.edges.length; index += 1) {
+        const a = nodes[path.nodes[index]!]!.position;
+        const b = nodes[path.nodes[index + 1]!]!.position;
+        along += Math.hypot(b.x - a.x, b.y - a.y);
+        const node = path.nodes[index + 1]!;
+        nodeArrive.set(node, Math.min(nodeArrive.get(node) ?? Infinity, along));
+      }
+      if (path.reached) ends.add(path.nodes[path.nodes.length - 1]!);
+    }
+    // Adjacency over the edges that carry force.
+    const adjacency = new Map<number, Array<{ node: number; edge: number }>>();
+    const link = (from: number, to: number, edge: number) => {
+      const list = adjacency.get(from);
+      if (list) list.push({ node: to, edge });
+      else adjacency.set(from, [{ node: to, edge }]);
+    };
+    for (let index = 0; index < flux.length; index += 1) {
+      if (flux[index]! <= 0) continue;
+      const edge = edges[index]!;
+      link(edge.nodeA, edge.nodeB, index);
+      link(edge.nodeB, edge.nodeA, index);
+    }
+    const isBreak = (node: number): boolean => {
+      const list = adjacency.get(node) ?? [];
+      if (list.length !== 2 || node === startNode || ends.has(node)) return true;
+      return flux[list[0]!.edge] !== flux[list[1]!.edge];
+    };
+    const used = new Set<number>();
+    branches = [];
+    const walk = (from: number, first: { node: number; edge: number }) => {
+      const chain = [from];
+      let current = first;
+      let previous = from;
+      used.add(current.edge);
+      chain.push(current.node);
+      while (!isBreak(current.node)) {
+        const next = (adjacency.get(current.node) ?? []).find((step) => step.node !== previous)!;
+        if (!next || used.has(next.edge)) break;
+        used.add(next.edge);
+        previous = current.node;
+        current = next;
+        chain.push(current.node);
+      }
+      const branchFlux = flux[first.edge]!;
+      let a0 = nodeArrive.get(chain[0]!) ?? 0;
+      let a1 = nodeArrive.get(chain[chain.length - 1]!) ?? a0;
+      if (a1 < a0) {
+        chain.reverse();
+        [a0, a1] = [a1, a0];
+      }
+      const points: Array<{ x: number; y: number }> = chain.map((node) => nodes[node]!.position);
+      if (chain[0] === startNode) points.unshift({ x: load.x, y: load.y });
+      if (ends.has(chain[chain.length - 1]!)) points.push({ x: load.targetX, y: load.targetY });
       const smoothed = smooth(points);
       const count = smoothed.length;
       const xs = new Float32Array(count);
@@ -187,26 +260,69 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
         ys[index] = point.y;
         ds[index] = along;
       }
-      // Match the lattice distances the front runs along.
-      const scale = along > 0 ? path.length / along : 1;
-      for (let index = 0; index < count; index += 1) ds[index] = ds[index]! * scale;
-      return { xs, ys, ds, length: path.length };
-    });
-    // The lattice right under the weight takes the press first.
-    const radius = runtime.spacing * 2.6;
-    nearEdges = [];
+      for (let index = 0; index < count; index += 1) {
+        ds[index] = a0 + (a1 - a0) * (along > 0 ? ds[index]! / along : 0);
+      }
+      branches.push({ xs, ys, ds, flux: branchFlux, start: a0, end: a1 });
+    };
+    for (const [node, list] of adjacency) {
+      if (!isBreak(node)) continue;
+      for (const step of list) if (!used.has(step.edge)) walk(node, step);
+    }
+    // Loops with no junction (rare): walk them from anywhere.
+    for (const [node, list] of adjacency) {
+      for (const step of list) if (!used.has(step.edge)) walk(node, step);
+    }
+
+    // The material around the force: lattice edges near its paths take a
+    // share of the load, more the closer they are, as the front passes.
+    const radius = runtime.spacing * 2.4;
+    const cell = radius;
+    const grid = new Map<string, Array<{ x: number; y: number; arrive: number }>>();
+    for (const [node, arrive] of nodeArrive) {
+      const position = nodes[node]!.position;
+      const key = `${Math.floor(position.x / cell)},${Math.floor(position.y / cell)}`;
+      const bucket = grid.get(key);
+      const entry = { x: position.x, y: position.y, arrive };
+      if (bucket) bucket.push(entry);
+      else grid.set(key, [entry]);
+    }
+    material = [];
     for (const edge of edges) {
+      if (flux[edge.id]! > 0) continue;
       const a = nodes[edge.nodeA]!.position;
       const b = nodes[edge.nodeB]!.position;
-      const distance = Math.hypot((a.x + b.x) / 2 - load.x, (a.y + b.y) / 2 - load.y);
-      if (distance < radius) nearEdges.push({ index: edge.id, weight: 1 - distance / radius });
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const cx = Math.floor(mx / cell);
+      const cy = Math.floor(my / cell);
+      let nearest = radius;
+      let arrive = 0;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (const entry of grid.get(`${cx + dx},${cy + dy}`) ?? []) {
+            const distance = Math.hypot(entry.x - mx, entry.y - my);
+            if (distance < nearest) {
+              nearest = distance;
+              arrive = entry.arrive;
+            }
+          }
+        }
+      }
+      if (nearest < radius) {
+        const closeness = 1 - nearest / radius;
+        material.push({ index: edge.id, weight: closeness * closeness * closeness, arrive });
+      }
     }
     arrivedAt = Infinity;
   };
 
-  /** Strokes a polyline between two distances along it. */
-  const tracePart = (line: Polyline, from: number, to: number): void => {
-    const { xs, ys, ds } = line;
+  /** Traces a branch between two front distances. */
+  const tracePart = (branch: Branch, from: number, to: number): void => {
+    const { xs, ys, ds } = branch;
+    const start = Math.max(branch.start, from);
+    const end = Math.min(branch.end, to);
+    if (end <= start || xs.length < 2) return;
     const point = (distance: number): [number, number] => {
       let index = 1;
       while (index < ds.length - 1 && ds[index]! < distance) index += 1;
@@ -215,9 +331,6 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
       const t = d1 > d0 ? clamp((distance - d0) / (d1 - d0), 0, 1) : 0;
       return [xs[index - 1]! + (xs[index]! - xs[index - 1]!) * t, ys[index - 1]! + (ys[index]! - ys[index - 1]!) * t];
     };
-    const start = Math.max(0, from);
-    const end = Math.min(line.length, to);
-    if (end <= start || xs.length < 2) return;
     const [sx, sy] = point(start);
     context.moveTo(sx, sy);
     for (let index = 0; index < ds.length; index += 1) {
@@ -229,27 +342,48 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
     context.lineTo(ex, ey);
   };
 
-  const strokeLines = (
-    set: readonly Polyline[],
-    from: (line: Polyline) => number,
-    to: (line: Polyline) => number,
+  /** 0-1: how much of the load a branch carries. Trunks near 1. */
+  const carried = (branch: Branch): number => Math.min(1, branch.flux / 6);
+
+  const strokeBranches = (
+    set: readonly Branch[],
+    front: number,
     color: Rgb,
-    alpha: number,
-    width: number,
+    strength: number,
+    liveWidth: number,
   ): void => {
-    if (alpha <= 0.002) return;
-    context.strokeStyle = rgba(color, alpha);
-    context.lineWidth = width;
-    context.beginPath();
-    for (const line of set) tracePart(line, from(line), to(line));
-    context.stroke();
+    // Group by flux so each width and brightness is one stroke.
+    const groups = new Map<number, Branch[]>();
+    for (const branch of set) {
+      if (branch.start >= front) continue;
+      const group = groups.get(branch.flux);
+      if (group) group.push(branch);
+      else groups.set(branch.flux, [branch]);
+    }
+    for (const [, group] of groups) {
+      const weight = carried(group[0]!);
+      // Trunks get a faint halo; lone branches stay fine and quiet.
+      if (weight > 0.45) {
+        context.strokeStyle = rgba(color, 0.07 * weight * strength);
+        context.lineWidth = 2 + weight * liveWidth * 2.2;
+        context.beginPath();
+        for (const branch of group) tracePart(branch, branch.start, front);
+        context.stroke();
+      }
+      context.strokeStyle = rgba(color, (0.22 + 0.68 * weight) * strength);
+      context.lineWidth = 0.55 + weight * liveWidth;
+      context.beginPath();
+      for (const branch of group) tracePart(branch, branch.start, front);
+      context.stroke();
+    }
   };
 
   /**
-   * The force of the current load. Paths are drawn additively, so where
-   * several share a trunk it burns brighter than a lone branch. A brighter
-   * head runs ahead along each path; once it has passed, the path settles
-   * to a steady glow, and as the weight lifts it cools into the map's colour.
+   * The force of the current load. The weight lands, its force runs out
+   * along branches that gather into a trunk, the trunk is drawn wider and
+   * brighter than its branches, the lattice around the paths takes a share
+   * as the front passes, and as the weight lifts it all cools into the
+   * map's colour.
    */
   const drawForce = (
     state: Readonly<SimulationState>,
@@ -260,28 +394,28 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
     const c = cartography.palette;
     const load = runtime.load;
     if (runtime.loadSerial !== serial) {
-      if (lines.length > 0 && lastStrength > 0.05) {
-        fading.push({ lines, strength: lastStrength, color: lastColor, since: runtime.elapsed });
+      if (branches.length > 0 && lastStrength > 0.05) {
+        fading.push({ branches, strength: lastStrength, color: lastColor, since: runtime.elapsed });
       }
       serial = runtime.loadSerial;
-      lines = [];
-      if (load) buildLines(state, runtime);
+      branches = [];
+      material = [];
+      if (load) buildBranches(state, runtime);
     }
     context.save();
-    context.globalCompositeOperation = "lighter";
     context.lineCap = "round";
     context.lineJoin = "round";
 
     fading = fading.filter((entry) => runtime.elapsed - entry.since < 1);
     for (const entry of fading) {
       const fade = entry.strength * (1 - (runtime.elapsed - entry.since));
-      strokeLines(entry.lines, () => 0, (line) => line.length, entry.color, 0.16 * fade, c.liveWidth * 0.45);
+      strokeBranches(entry.branches, Infinity, entry.color, fade, c.liveWidth);
     }
 
     let any = fading.length > 0;
-    if (load && lines.length > 0) {
+    if (load && branches.length > 0) {
       const strength = load.strength;
-      const lifting = !load.held && load.time > load.rise + load.hold;
+      const lifting = load.time > liftStart(load);
       // Warm while the weight presses; cooling into the map as it lifts.
       const color = lifting ? mix(p.memory, p.live, strength) : p.live;
       lastStrength = strength;
@@ -289,36 +423,36 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
       const front = load.front;
       const running = front < load.reach - 0.5;
 
-      // The press: the lattice under the weight lights first.
-      context.strokeStyle = rgba(p.live, 0.07 * strength);
-      context.lineWidth = 1;
+      // The lattice carrying the load around the paths.
       const { nodes, edges } = state.topology;
-      for (const near of nearEdges) {
-        const edge = edges[near.index]!;
-        const a = nodes[edge.nodeA]!.position;
-        const b = nodes[edge.nodeB]!.position;
-        context.globalAlpha = near.weight;
+      const levels = 4;
+      for (let level = 0; level < levels; level += 1) {
+        context.strokeStyle = rgba(mix(p.lattice, p.live, 0.45), (0.03 + 0.12 * ((level + 1) / levels)) * strength);
+        context.lineWidth = 1;
         context.beginPath();
-        context.moveTo(a.x, a.y);
-        context.lineTo(b.x, b.y);
+        for (const item of material) {
+          if (item.arrive > front || Math.min(levels - 1, Math.floor(item.weight * levels)) !== level) continue;
+          const edge = edges[item.index]!;
+          const a = nodes[edge.nodeA]!.position;
+          const b = nodes[edge.nodeB]!.position;
+          context.moveTo(a.x, a.y);
+          context.lineTo(b.x, b.y);
+        }
         context.stroke();
       }
-      context.globalAlpha = 1;
 
-      // The settled force behind the front: a soft glow and a fine core.
-      const settled = (line: Polyline) => Math.min(front, line.length);
-      strokeLines(lines, () => 0, settled, color, 0.05 * strength, 3 + c.liveWidth * 1.6);
-      strokeLines(lines, () => 0, settled, color, 0.32 * strength, c.liveWidth * 0.55);
+      strokeBranches(branches, front, color, strength, c.liveWidth);
 
-      // The head: brighter toward the tip, gone once the force arrives.
+      // The head: a brighter tip on every branch the front is crossing.
       if (running) {
-        const tail = runtime.spacing * 4;
-        const bands = 4;
-        for (let band = 0; band < bands; band += 1) {
-          const from = (line: Polyline) => Math.min(front, line.length) - tail * (1 - band / bands);
-          const to = (line: Polyline) => (front < line.length ? front - tail * (1 - (band + 1) / bands) : -1);
-          strokeLines(lines, from, to, mix(p.live, p.liveHot, (band + 1) / bands), 0.16 * (band + 1) * strength, c.liveWidth * 0.75);
+        const tail = runtime.spacing * 3;
+        context.strokeStyle = rgba(p.liveHot, 0.75 * strength);
+        context.lineWidth = 1.1;
+        context.beginPath();
+        for (const branch of branches) {
+          if (branch.start < front && front < branch.end) tracePart(branch, front - tail, front);
         }
+        context.stroke();
       }
       if (!running && arrivedAt === Infinity) arrivedAt = runtime.elapsed;
       any = true;
@@ -421,7 +555,7 @@ export function createStressRenderer(canvas: HTMLCanvasElement): Renderer {
       // While a weight presses, the old map steps back so its force reads.
       const focus = runtime.load ? runtime.load.strength : 0;
       if (focus > 0.01) {
-        context.fillStyle = rgba(palette!.background, 0.4 * focus);
+        context.fillStyle = rgba(palette!.background, 0.22 * focus);
         context.fillRect(0, 0, viewport.width, viewport.height);
       }
       const anyLive = drawForce(state, runtime, cartography);
